@@ -251,10 +251,9 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
 
   const recomputeStandings = (t: Tournament) => setStandings(computeStandingsFromTournament(t));
 
-  // Only premium actions are gated; basic features (edit, bookings, room-info, rules) are free
-  const PAID_ACTIONS = new Set(["calculate", "tables", "warheads", "fraggers", "slots"]);
+  // Free tier has no access — require active subscription (Normal or Auto Scan) or Admin
   const openAction = (t: Tournament, action: string) => {
-    if (PAID_ACTIONS.has(action) && !sub.isActive && !sub.isAdmin) { sub.setShowNudge(true); return; }
+    if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     setTournament(t);
     const { groups: g, assignments: a, matchesDetected: md } = normalizeAndAssign(t);
     setGroups(g); setAssignments(a); setMatchesDetected(md);
@@ -274,7 +273,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   };
 
   const handleCreate = () => {
-    // Tournament creation is free for all users
+    if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     if (!createName.trim()) return;
     const t = createTournament(createName.trim());
     setTournaments((prev) => [...prev, t]);
@@ -287,6 +286,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   };
 
   const handleCloneCreate = (source: Tournament) => {
+    if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     // Build a unique name but do NOT save anything yet — draft lives in memory only
     const existingNames = new Set(tournaments.map(t => t.name));
     const baseName = source.name.replace(/ \(Copy(?:-\d+)?\)$/, "");
@@ -312,6 +312,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   };
 
   const handleImportPC = async (file: File) => {
+    if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     try {
       const buffer = await file.arrayBuffer();
       const imported = parsePointCalcFile(buffer);
@@ -330,6 +331,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   };
 
   const handleAddTeamToScreen = () => {
+    if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     if (!tournament || !addForm.name.trim()) return;
 
     // Phone is required for wallet auto-creation
@@ -377,6 +379,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   };
 
   const saveEditTeam = () => {
+    if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     if (!tournament || !editingTeam) return;
     const liveTeam = tournament.teams.find(t => t.id === editingTeam.id) || editingTeam;
     const updatedTeam = {
@@ -414,7 +417,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   };
 
   const handleShare = async (t: Tournament) => {
-    if (!sub.isActive && !sub.isAdmin) { sub.setShowNudge(true); return; }
+    if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     // If tokens already cached locally → open instantly, no network call
     if (t.shareToken && t.shortCode) {
       const url = `${window.location.origin}/t/${t.shareToken}`;
@@ -443,7 +446,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   };
 
   const handleImportByCode = async () => {
-    if (!sub.isActive && !sub.isAdmin) { sub.setShowNudge(true); return; }
+    if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     const code = importCode.trim().toUpperCase();
     if (code.length !== 6) { toast.error("Enter a valid 6-character code"); return; }
     setImportLoading(true);
@@ -490,9 +493,9 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
     }).catch(() => {}); // fire-and-forget, silently ignore errors
   };
 
-  const copyPrompt = () => { if (!sub.isActive && !sub.isAdmin) { sub.setShowNudge(true); return; } if (!tournament) return; navigator.clipboard.writeText(generatePrompt(tournament.teams.filter(t => !t.out))); toast.success("Prompt copied!"); };
+  const copyPrompt = () => { if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; } if (!tournament) return; navigator.clipboard.writeText(generatePrompt(tournament.teams.filter(t => !t.out))); toast.success("Prompt copied!"); };
 
-  const pasteJson = async () => { if (!sub.isActive && !sub.isAdmin) { sub.setShowNudge(true); return; } try { processJson(await navigator.clipboard.readText()); } catch { toast.error("Allow clipboard access"); } };
+  const pasteJson = async () => { if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; } try { processJson(await navigator.clipboard.readText()); } catch { toast.error("Allow clipboard access"); } };
 
   /** Extract JSON from raw text — handles markdown code fences, leading text, etc. */
   const extractJson = (text: string): string => {
@@ -628,7 +631,11 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   const handlePaste = (e: React.ClipboardEvent) => {
     const text = e.clipboardData.getData("text");
     const trimmed = text.trim();
-    if (trimmed.startsWith("{") || trimmed.startsWith("```")) { e.preventDefault(); processJson(text); }
+    if (trimmed.startsWith("{") || trimmed.startsWith("```")) {
+      e.preventDefault();
+      if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
+      processJson(text);
+    }
   };
   const assignTeam = (groupLabel: string, teamId: string) => {
     if (!tournament) return;
@@ -666,8 +673,8 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
         onShare={handleShare}
         onDelete={handleDeleteTournament}
         onCollabDelete={setCollabDeleteId}
-        onCreateOpen={() => setShowCreate(true)}
-        onImportOpen={() => setShowImportCode(true)}
+        onCreateOpen={() => { if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; } setShowCreate(true); }}
+        onImportOpen={() => { if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; } setShowImportCode(true); }}
         save={save}
         sub={sub}
       />
@@ -964,6 +971,10 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
           onCopyPrompt={copyPrompt}
           onPasteJson={pasteJson}
           onOcrResult={(json: string) => processJson(json)}
+          canAutoScan={sub.canAutoScan}
+          planTier={sub.planTier}
+          isAutoScanGracePreview={sub.isAutoScanGracePreview}
+          onUpgradeToAuto={() => sub.openNudge("AUTO")}
           onClearData={() => {
             if (!tournament) return;
             const updated = { ...tournament, geminiData: undefined, assignments: {} };
@@ -1034,6 +1045,9 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
           userName={session?.user?.name}
           userEmail={session?.user?.email}
           isLoggedIn={sub.isLoggedIn}
+          isActive={sub.isActive}
+          currentTier={sub.effectiveTier}
+          defaultTier={sub.nudgeDefaultTier}
           onClose={() => sub.setShowNudge(false)}
         />
       )}
@@ -1042,6 +1056,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
       {sub.showActivation && sub.pendingPlanDays && sub.pendingPlanDays > 0 && (
         <ActivationPopup
           pendingDays={sub.pendingPlanDays}
+          pendingTier={sub.pendingPlanTier ?? "AUTO"}
           onClose={() => sub.setShowActivation(false)}
           onActivated={() => {
             sub.setShowActivation(false);

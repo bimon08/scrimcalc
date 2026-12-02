@@ -18,7 +18,9 @@ model User {
   image           String?
   role            String    @default("USER")       // "ADMIN" or "USER"
   subscriptionEnd DateTime? @map("subscription_end") // null = no active subscription
-  pendingPlanDays Int?       @map("pending_plan_days") // admin-assigned plan waiting for user to activate
+  pendingPlanDays Int?      @map("pending_plan_days") // admin-assigned plan waiting for user to activate
+  planTier        String    @default("AUTO") @map("plan_tier") // "NORMAL" or "AUTO"
+  pendingPlanTier String?   @map("pending_plan_tier") // admin-assigned tier awaiting activation
   isTrial         Boolean   @default(true) @map("is_trial") // true = free trial, false = paid plan
   rules           String[]  @default([])
   sharedCodes     String[]  @default([]) @map("shared_codes")

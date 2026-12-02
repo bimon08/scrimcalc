@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { authFetch } from "@/lib/authFetch";
 import { formatDurationMs, type OcrTrace } from "@/lib/ocrDiagnostics";
+import { formatPlanTierLabel, isAutoScanStrictlyGated, normalizePlanTier, type PaidPlanTier } from "@/lib/pricing";
 import { Crown, ChevronLeft, ChevronDown, ChevronUp, RefreshCw, Clock, UserCheck, Search, Activity, Zap, Image, Timer, AlertTriangle, BarChart3, Copy } from "lucide-react";
 import { toast } from "sonner";
 
@@ -16,6 +17,9 @@ interface UserRow {
   role: string;
   subscriptionEnd: string | null;
   pendingPlanDays: number | null;
+  planTier?: string | null;
+  pendingPlanTier?: string | null;
+  isTrial?: boolean;
   createdAt: string;
   _count: { savedTournaments: number };
 }
@@ -86,6 +90,7 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [grantTier, setGrantTier] = useState<PaidPlanTier>("AUTO");
   const [activeTab, setActiveTab] = useState<"users" | "usage">("users");
 
   // Usage state
@@ -145,7 +150,7 @@ export default function AdminPage() {
       const res = await authFetch("/api/admin/users", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, days }),
+        body: JSON.stringify({ userId, days, planTier: grantTier }),
       });
       const data = await res.json();
       if (data.success) {
@@ -177,8 +182,11 @@ export default function AdminPage() {
 
   const getSubStatus = (u: UserRow) => {
     if (u.role === "ADMIN") return { label: "Admin", color: "#fbbf24", active: true };
-    if (u.pendingPlanDays) return { label: `Pending ${u.pendingPlanDays}d`, color: "#60a5fa", active: false };
-    if (!u.subscriptionEnd) return { label: "No sub", color: "#6b7280", active: false };
+    if (u.pendingPlanDays) {
+      const pendingTierLabel = formatPlanTierLabel(normalizePlanTier(u.pendingPlanTier));
+      return { label: `Pending ${u.pendingPlanDays}d · ${pendingTierLabel}`, color: "#60a5fa", active: false };
+    }
+    if (!u.subscriptionEnd) return { label: "Free (No sub)", color: "#6b7280", active: false };
     const end = new Date(u.subscriptionEnd);
     const msLeft = end.getTime() - Date.now();
     const days = Math.floor(msLeft / (1000 * 60 * 60 * 24));
@@ -186,9 +194,16 @@ export default function AdminPage() {
       const displayLabel = days > 0
         ? `${days}d left`
         : `${Math.floor((msLeft % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))}h left`;
-      return { label: displayLabel, color: days <= 3 ? "#f97316" : "#4ade80", active: true };
+      const tierTag = u.isTrial
+        ? "Trial"
+        : formatPlanTierLabel(normalizePlanTier(u.planTier));
+      return {
+        label: `${tierTag} · ${displayLabel}`,
+        color: days <= 3 ? "#f97316" : normalizePlanTier(u.planTier) === "NORMAL" && !u.isTrial ? "#c084fc" : "#4ade80",
+        active: true,
+      };
     }
-    return { label: "Expired", color: "#ef4444", active: false };
+    return { label: "Expired (Free)", color: "#ef4444", active: false };
   };
 
   const filtered = users.filter(u => {
@@ -277,17 +292,43 @@ export default function AdminPage() {
           </button>
         </div>
 
-        {/* Search — only for Users tab */}
+        {/* Search & Grant Tier — only for Users tab */}
         {activeTab === "users" && (
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5" style={{ color: "rgba(167,139,250,0.35)" }} />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name or email…"
-              className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-transparent text-sm text-white placeholder-zinc-600 focus:outline-none"
-              style={{ background: "rgba(124,58,237,0.06)", border: "1px solid rgba(124,58,237,0.15)" }}
-            />
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5" style={{ color: "rgba(167,139,250,0.35)" }} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by name or email…"
+                className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-transparent text-sm text-white placeholder-zinc-600 focus:outline-none"
+                style={{ background: "rgba(124,58,237,0.06)", border: "1px solid rgba(124,58,237,0.15)" }}
+              />
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <span className="text-zinc-500 font-semibold shrink-0">Grant tier:</span>
+              {([
+                { id: "AUTO" as const, label: isAutoScanStrictlyGated() ? "Auto Scan (₹75)" : "Auto Scan (₹50 · 50% OFF)", color: "#34d399", bg: "rgba(16,185,129,0.18)", border: "rgba(52,211,153,0.45)" },
+                { id: "NORMAL" as const, label: "Normal (₹50)", color: "#c4b5fd", bg: "rgba(124,58,237,0.22)", border: "rgba(139,92,246,0.45)" },
+              ]).map((t) => {
+                const active = grantTier === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setGrantTier(t.id)}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg font-bold transition-all"
+                    style={{
+                      background: active ? t.bg : "rgba(255,255,255,0.03)",
+                      border: `1px solid ${active ? t.border : "rgba(255,255,255,0.08)"}`,
+                      color: active ? t.color : "rgba(161,161,170,0.6)",
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

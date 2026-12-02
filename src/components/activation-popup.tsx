@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { X, Zap, CalendarClock, Check } from "lucide-react";
 import { toast } from "sonner";
+import { formatPlanTierLabel, type PaidPlanTier } from "@/lib/pricing";
 
 interface Props {
   pendingDays: number;
+  pendingTier?: PaidPlanTier;
   onClose: () => void;
   onActivated: () => void;
 }
@@ -31,7 +33,8 @@ function formatDuration(days: number): string {
   return `${days} Day${days !== 1 ? "s" : ""}`;
 }
 
-export default function ActivationPopup({ pendingDays, onClose, onActivated }: Props) {
+export default function ActivationPopup({ pendingDays, pendingTier = "AUTO", onClose, onActivated }: Props) {
+  const tierLabel = formatPlanTierLabel(pendingTier);
   const [activating, setActivating] = useState(false);
   const [activated, setActivated] = useState(false);
   const [endDate, setEndDate] = useState("");
@@ -83,7 +86,7 @@ export default function ActivationPopup({ pendingDays, onClose, onActivated }: P
             </div>
             <h2 className="text-lg font-black text-white">Plan Activated! 🎉</h2>
             <p className="text-xs" style={{ color: "rgba(167,139,250,0.65)" }}>
-              Your <span className="text-white font-bold">{formatDuration(pendingDays)}</span> plan is now active
+              Your <span className="text-white font-bold">{formatDuration(pendingDays)} {tierLabel}</span> plan is now active
             </p>
 
             <div className="rounded-xl p-3" style={{ background: "rgba(124,58,237,0.08)", border: "1px solid rgba(124,58,237,0.15)" }}>
@@ -111,7 +114,7 @@ export default function ActivationPopup({ pendingDays, onClose, onActivated }: P
             <div>
               <h2 className="text-lg font-black text-white">You have a plan!</h2>
               <p className="text-xs mt-1.5" style={{ color: "rgba(167,139,250,0.65)" }}>
-                A <span className="text-white font-bold">{formatDuration(pendingDays)}</span> plan has been assigned to you.
+                A <span className="text-white font-bold">{formatDuration(pendingDays)} {tierLabel}</span> plan has been assigned to you.
                 Activate it when you&apos;re ready — it stays until you do.
               </p>
             </div>

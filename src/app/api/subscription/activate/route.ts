@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/../auth";
 import { prisma } from "@/lib/prisma";
+import { formatPlanTierLabel, normalizePlanTier } from "@/lib/pricing";
 
 /** POST /api/subscription/activate — user activates their pending plan */
 export async function POST() {
@@ -17,12 +18,17 @@ export async function POST() {
   }
 
   const days = user.pendingPlanDays;
+  const nextTier = normalizePlanTier(user.pendingPlanTier);
   const now = new Date();
 
-  // If there's an active subscription, extend from its end date
-  const currentEnd = user.subscriptionEnd && user.subscriptionEnd > now
-    ? user.subscriptionEnd
-    : now;
+  // Only stack remaining duration when extending the same tier; switching tiers starts from now
+  const canStackExisting =
+    !!user.subscriptionEnd &&
+    user.subscriptionEnd > now &&
+    !user.isTrial &&
+    normalizePlanTier(user.planTier) === nextTier;
+
+  const currentEnd = canStackExisting ? user.subscriptionEnd! : now;
   const newEnd = new Date(currentEnd);
   newEnd.setDate(newEnd.getDate() + days);
 
@@ -30,8 +36,10 @@ export async function POST() {
     where: { id: user.id },
     data: {
       subscriptionEnd: newEnd,
-      pendingPlanDays: null, // clear the pending plan
-      isTrial: false,       // paid plan activated, no longer trial
+      planTier: nextTier,
+      pendingPlanDays: null,
+      pendingPlanTier: null,
+      isTrial: false,
     },
   });
 
@@ -39,6 +47,7 @@ export async function POST() {
     success: true,
     subscriptionEnd: newEnd.toISOString(),
     days,
-    message: `${days}-day plan activated! Expires ${newEnd.toLocaleDateString("en-IN")}`,
+    planTier: nextTier,
+    message: `${days}-day ${formatPlanTierLabel(nextTier)} plan activated! Expires ${newEnd.toLocaleDateString("en-IN")}`,
   });
 }

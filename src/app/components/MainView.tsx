@@ -141,20 +141,40 @@ export default function MainView({
             </div>
 
             {/* Compact Plan Badge */}
-            {sub && !sub.isAdmin && sub.isActive && sub.daysLeft !== null && (sub.daysLeft > 0 || sub.hoursLeft !== null) && (sub.isTrial || sub.daysLeft <= 5) && (() => {
+            {sub && !sub.isAdmin && !sub.isActive && (
+              <button
+                type="button"
+                onClick={() => sub.openNudge("AUTO")}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 transition-all active:scale-95"
+                style={{
+                  background: "rgba(239,68,68,0.14)",
+                  border: "1px solid rgba(239,68,68,0.35)",
+                  color: "#fca5a5",
+                }}
+              >
+                <span>🔒 Free</span>
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-emerald-500/25 text-emerald-300 border border-emerald-400/30">
+                  Upgrade
+                </span>
+              </button>
+            )}
+            {sub && !sub.isAdmin && sub.isActive && sub.daysLeft !== null && (sub.daysLeft > 0 || sub.hoursLeft !== null) && (sub.isTrial || sub.daysLeft <= 5 || sub.planTier === "NORMAL") && (() => {
               const urgent = sub.daysLeft <= 2;
               const warning = sub.daysLeft <= 5;
-              const bg = urgent ? "rgba(239,68,68,0.14)" : warning ? "rgba(251,146,60,0.12)" : "rgba(124,58,237,0.12)";
-              const border = urgent ? "rgba(239,68,68,0.35)" : warning ? "rgba(251,146,60,0.3)" : "rgba(124,58,237,0.25)";
+              const isNormal = !sub.isTrial && sub.planTier === "NORMAL";
+              const bg = urgent ? "rgba(239,68,68,0.14)" : isNormal && !warning ? "rgba(124,58,237,0.14)" : warning ? "rgba(251,146,60,0.12)" : "rgba(124,58,237,0.12)";
+              const border = urgent ? "rgba(239,68,68,0.35)" : warning ? "rgba(251,146,60,0.3)" : "rgba(124,58,237,0.28)";
               const color = urgent ? "#fca5a5" : warning ? "#fdba74" : "#c4b5fd";
-              const btnBg = urgent ? "rgba(239,68,68,0.3)" : warning ? "rgba(251,146,60,0.25)" : "rgba(124,58,237,0.25)";
-              const icon = urgent ? "⚠️" : "⏳";
+              const btnBg = isNormal ? "rgba(16,185,129,0.22)" : urgent ? "rgba(239,68,68,0.3)" : warning ? "rgba(251,146,60,0.25)" : "rgba(124,58,237,0.25)";
+              const icon = urgent ? "⚠️" : isNormal ? "📋" : "⏳";
               const timeStr = sub.daysLeft === 0
                 ? `${sub.hoursLeft ?? 0}h`
                 : `${sub.daysLeft}d`;
               const label = sub.isTrial
                 ? `${timeStr} trial`
-                : `${timeStr} left`;
+                : isNormal
+                  ? `Normal · ${timeStr}`
+                  : `${timeStr} left`;
               return (
                 <div
                   className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-semibold shrink-0"
@@ -165,11 +185,11 @@ export default function MainView({
                     <span>{label}</span>
                   </span>
                   <button
-                    onClick={() => sub.setShowNudge(true)}
+                    onClick={() => sub.openNudge("AUTO")}
                     className="px-1.5 py-0.5 rounded text-[9px] font-bold transition-all active:scale-95 whitespace-nowrap"
-                    style={{ background: btnBg, color }}
+                    style={{ background: btnBg, color: isNormal ? "#6ee7b7" : color }}
                   >
-                    {sub.isTrial ? "Upgrade" : "Renew"}
+                    {sub.isTrial ? "Upgrade" : isNormal ? "Get Auto" : "Renew"}
                   </button>
                 </div>
               );
@@ -213,7 +233,7 @@ export default function MainView({
                           <button onClick={() => setRenamingId(null)} className="shrink-0 text-zinc-500 text-xs px-1">✕</button>
                         </div>
                       ) : (
-                        <p className={`text-sm font-bold text-white active:underline ${isOpen ? "" : "truncate"}`} onDoubleClick={e => { e.stopPropagation(); setRenamingId(t.id); setRenameValue(t.name); }}>{t.name}</p>
+                        <p className={`text-sm font-bold text-white active:underline ${isOpen ? "" : "truncate"}`} onDoubleClick={e => { e.stopPropagation(); if (sub && !sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; } setRenamingId(t.id); setRenameValue(t.name); }}>{t.name}</p>
                       )}
                       <div className="flex items-center gap-2 mt-0.5">
                         <p className="text-xs" style={{ color: "rgba(167,139,250,0.5)" }}>Teams: {t.teams.filter(tm => !tm.out).length}{t.splitEnabled && ` · ${t.groupCount ?? 2} Groups`}</p>
@@ -243,7 +263,10 @@ export default function MainView({
                             <Pill
                               label="Registration"
                               icon={<ClipboardList className="h-3 w-3" />}
-                              onPress={() => setShowRegsFor({ id: t.id, name: t.name })}
+                              onPress={() => {
+                                if (sub && !sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
+                                setShowRegsFor({ id: t.id, name: t.name });
+                              }}
                               variant="reg"
                               badge={reg.regCount}
                             />
@@ -267,7 +290,7 @@ export default function MainView({
         {showMore && (
           <div className="rounded-2xl overflow-hidden shadow-2xl mb-1 anim-scale-in" style={{ background: "#1e1630", border: "1px solid rgba(124,58,237,0.25)" }}>
             {[
-              { label: "Backup & Restore", icon: <Database className="h-4 w-4" />, action: () => { const d = JSON.stringify(tournaments, null, 2); const a = document.createElement("a"); a.download = "scrimcalc-backup.json"; a.href = URL.createObjectURL(new Blob([d], { type: "application/json" })); a.click(); setShowMore(false); toast.success("Backup downloaded!"); } },
+              { label: "Backup & Restore", icon: <Database className="h-4 w-4" />, action: () => { if (sub && !sub.isActive && !sub.isAdmin) { setShowMore(false); sub.openNudge("AUTO"); return; } const d = JSON.stringify(tournaments, null, 2); const a = document.createElement("a"); a.download = "scrimcalc-backup.json"; a.href = URL.createObjectURL(new Blob([d], { type: "application/json" })); a.click(); setShowMore(false); toast.success("Backup downloaded!"); } },
               { label: "Import custom design", icon: <ImageIcon className="h-4 w-4" />, action: () => toast("Coming soon") },
               { label: "Tournament from Excel/CSV", icon: <Table2 className="h-4 w-4" />, action: () => toast("Coming soon") },
             ].map((item, idx, arr) => (

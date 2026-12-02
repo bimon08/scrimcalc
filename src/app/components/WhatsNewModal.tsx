@@ -73,13 +73,14 @@ export default function WhatsNewModal({ onClose }: Props) {
               faster processing and better scoreboard accuracy.
             </p>
             <p>
-              Starting <span className="font-semibold text-white">Dec 1</span>,
-              plans will adjust (starting{" "}
-              <span className="font-semibold text-white">₹50 → ₹60</span>) to
-              support the upgraded model and infrastructure.
+              Limited-time year-end offer:{" "}
+              <span className="font-semibold text-emerald-300">
+                Auto Scan is 50% OFF (₹50)
+              </span>{" "}
+              — matching the <span className="font-semibold text-white">Normal (₹50)</span> price until Dec 31!
             </p>
-            <p className="text-xs" style={{ color: "rgba(191,219,254,0.7)" }}>
-              Existing active plans stay at their current rate until renewal.
+            <p className="text-xs" style={{ color: "rgba(191,219,254,0.75)" }}>
+              Starting Jan 1, 2027, Auto Scan adjusts to ₹75 (25% OFF ₹100) and Normal (₹50) becomes Manual-only.
             </p>
           </div>
 

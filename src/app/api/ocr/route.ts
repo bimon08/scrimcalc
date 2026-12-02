@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/resolveAuth";
+import { requireAutoScanAccess } from "@/lib/subscriptionServer";
 import { Team } from "@/lib/types";
 import { prisma } from "@/lib/prisma";
 import { generateDirectPrompt } from "@/lib/prompt";
@@ -37,6 +38,9 @@ export async function POST(req: Request) {
     console.warn("[OCR:server]", JSON.stringify({ runId, event: "unauthorized" }));
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const tierBlock = await requireAutoScanAccess(caller.userId);
+  if (tierBlock) return tierBlock;
 
   let userEmail = "unknown";
   try {

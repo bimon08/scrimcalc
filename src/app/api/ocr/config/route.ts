@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/resolveAuth";
 import { getKeyHint, OCR_MODELS } from "@/lib/ocrDiagnostics";
+import { requireAutoScanAccess } from "@/lib/subscriptionServer";
 
 /**
  * GET /api/ocr/config
  * Returns Gemini API key(s) (with safe keyIndex/keyHint metadata) and model list
- * to authenticated users.
+ * to authenticated users with active Auto Scan access.
  * - ?pool=1 returns all available keys for parallel per-match worker distribution
  * - ?exclude=0,1 excludes failed key indices when rotating
  */
@@ -15,6 +16,9 @@ export async function GET(req: Request) {
     console.warn("[OCR:config]", JSON.stringify({ event: "unauthorized" }));
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const tierBlock = await requireAutoScanAccess(caller.userId);
+  if (tierBlock) return tierBlock;
 
   const apiKeys = (process.env.GEMINI_API_KEYS || process.env.GOOGLE_GEMINI_API_KEY || "")
     .split(",")

@@ -1,8 +1,9 @@
 "use client";
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Trash2, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ClipboardPaste, Trophy, Upload, Camera, Loader2, ImageIcon, X as XIcon, Eye, Plus, Copy, Check, Clock, CheckCircle2 } from "lucide-react";
+import { Trash2, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ClipboardPaste, Trophy, Upload, Camera, Loader2, ImageIcon, X as XIcon, Eye, Plus, Copy, Check, Clock, CheckCircle2, Lock, Crown, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Tournament, AssignedGroup, StandingRow, DEFAULT_BGMI_POINTS } from "@/lib/types";
+import type { PaidPlanTier } from "@/lib/pricing";
 import { authFetch } from "@/lib/authFetch";
 import { capturePostHogEvent } from "@/lib/posthog";
 import {
@@ -931,20 +932,77 @@ interface Props {
   onClearData: () => void;
   onClose: () => void;
   onOcrResult?: (json: string) => void;
+  canAutoScan?: boolean;
+  planTier?: PaidPlanTier;
+  isAutoScanGracePreview?: boolean;
+  onUpgradeToAuto?: () => void;
+}
 
+function AutoScanLockCard({
+  onUpgradeToAuto,
+  onSwitchManual,
+}: {
+  onUpgradeToAuto?: () => void;
+  onSwitchManual?: () => void;
+}) {
+  return (
+    <div
+      className="rounded-2xl p-4 space-y-3 text-center"
+      style={{
+        background: "linear-gradient(135deg, rgba(16,185,129,0.08), rgba(124,58,237,0.08))",
+        border: "1px solid rgba(52,211,153,0.28)",
+      }}
+    >
+      <div className="mx-auto h-11 w-11 rounded-xl flex items-center justify-center" style={{ background: "rgba(16,185,129,0.16)", border: "1px solid rgba(52,211,153,0.3)" }}>
+        <Lock className="h-5 w-5 text-emerald-400" />
+      </div>
+      <div>
+        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider mb-1.5" style={{ background: "rgba(245,158,11,0.18)", color: "#fcd34d", border: "1px solid rgba(245,158,11,0.35)" }}>
+          <Crown className="h-2.5 w-2.5" /> Recommended · 25% OFF
+        </div>
+        <p className="text-sm font-black text-white">Auto Scan Plan Required</p>
+        <p className="text-[11px] mt-1 leading-relaxed" style={{ color: "rgba(196,181,253,0.7)" }}>
+          Your <span className="text-white font-semibold">Normal (₹50)</span> plan includes Manual Mode only. Upgrade to{" "}
+          <span className="text-emerald-300 font-bold">Auto Scan (₹75, cut from ₹100)</span> for 1-tap AI scanning.
+        </p>
+      </div>
+      <div className="space-y-2">
+        {onUpgradeToAuto && (
+          <button
+            type="button"
+            onClick={onUpgradeToAuto}
+            className="w-full py-2.5 px-4 rounded-xl text-xs font-black text-white flex items-center justify-center gap-1.5 transition-all active:scale-[0.98]"
+            style={{ background: "linear-gradient(135deg, #10b981, #059669)", boxShadow: "0 4px 18px rgba(16,185,129,0.3)" }}
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Upgrade to Auto Scan — ₹75 (25% OFF)
+          </button>
+        )}
+        {onSwitchManual && (
+          <button
+            type="button"
+            onClick={onSwitchManual}
+            className="w-full py-2 px-4 rounded-xl text-xs font-bold transition-all active:scale-[0.98]"
+            style={{ background: "rgba(124,58,237,0.14)", border: "1px solid rgba(139,92,246,0.3)", color: "#c4b5fd" }}
+          >
+            Use Manual Mode (Copy/Paste JSON)
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function CalculateScreen({
   tournament, groups, assignments, matchesDetected, groupFilter, setGroupFilter,
   onAssignTeam, onUnassignTeam, onCopyPrompt, onPasteJson, onClearData, onClose,
-  onOcrResult,
+  onOcrResult, canAutoScan = true, isAutoScanGracePreview = false, onUpgradeToAuto,
 }: Props) {
   const [selectedMatch, setSelectedMatch] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
 
-  // OCR upload state
-  const [calcTab, setCalcTab] = useState<"manual" | "auto">("manual");
+  // OCR upload state — default Calculate to Auto Scan tab
+  const [calcTab, setCalcTab] = useState<"manual" | "auto">("auto");
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploadPreviews, setUploadPreviews] = useState<string[]>([]);
   const [previewModalIndex, setPreviewModalIndex] = useState<number | null>(null);
@@ -1006,9 +1064,9 @@ export default function CalculateScreen({
   }, []);
 
   useEffect(() => {
-    if (uploadFiles.length === 0) return;
+    if (!canAutoScan || uploadFiles.length === 0) return;
     void getOcrConfig().catch(() => {});
-  }, [uploadFiles.length, getOcrConfig]);
+  }, [canAutoScan, uploadFiles.length, getOcrConfig]);
 
   useEffect(() => {
     if (!isProcessing) return;
@@ -1284,6 +1342,11 @@ export default function CalculateScreen({
   };
 
   const handleOcrSubmit = async () => {
+    if (!canAutoScan) {
+      toast.error("Auto Scan requires the Auto Scan plan (₹75, 25% OFF)");
+      onUpgradeToAuto?.();
+      return;
+    }
     if (uploadFiles.length === 0) {
       toast.error("Add at least one screenshot");
       return;
@@ -2342,7 +2405,7 @@ export default function CalculateScreen({
               >
                 <Camera className="h-3.5 w-3.5" />
                 <span>Auto Scan</span>
-                <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded tracking-wider leading-none" style={calcTab === "auto" ? { background: "rgba(0,0,0,0.25)", color: "#d1fae5" } : { background: "rgba(16,185,129,0.15)", color: "rgba(52,211,153,0.7)" }}>Beta</span>
+                <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded tracking-wider leading-none" style={calcTab === "auto" ? { background: "rgba(251,191,36,0.22)", color: "#fde68a", border: "1px solid rgba(251,191,36,0.35)" } : { background: "rgba(16,185,129,0.18)", color: "#6ee7b7" }}>★ REC</span>
               </button>
               <button
                 onClick={() => setCalcTab("manual")}
@@ -2391,9 +2454,33 @@ export default function CalculateScreen({
                   </div>
                 </div>
               </div>
+            ) : !canAutoScan ? (
+              <AutoScanLockCard
+                onUpgradeToAuto={onUpgradeToAuto}
+                onSwitchManual={() => setCalcTab("manual")}
+              />
             ) : (
               /* ── Auto Scan tab ── */
               <div className="rounded-2xl p-4 space-y-3" style={{ background: "linear-gradient(135deg, rgba(16,185,129,0.06), rgba(5,150,105,0.03))", border: "1px solid rgba(16,185,129,0.2)" }}>
+                {isAutoScanGracePreview && (
+                  <div
+                    className="rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[10px]"
+                    style={{ background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.25)", color: "#fde68a" }}
+                  >
+                    <span>
+                      <b>2026 Bonus:</b> Auto Scan unlocked on Normal until <b>Jan 1, 2027</b>
+                    </span>
+                    {onUpgradeToAuto && (
+                      <button
+                        type="button"
+                        onClick={onUpgradeToAuto}
+                        className="shrink-0 px-2 py-0.5 rounded-md font-bold text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                      >
+                        50% OFF Now
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-center gap-2.5">
                   <div className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: "rgba(16,185,129,0.15)" }}>
                     <Camera className="h-4 w-4 text-emerald-400" />
@@ -2476,7 +2563,11 @@ export default function CalculateScreen({
           /* ═══ Results View — Groups + Matches ═══ */
           <>
             {/* Add More Matches panel */}
-            {showAddMatches && (
+            {showAddMatches && (!canAutoScan ? (
+              <div className="mb-4">
+                <AutoScanLockCard onUpgradeToAuto={onUpgradeToAuto} />
+              </div>
+            ) : (
               <div className="mb-4 rounded-2xl p-4 space-y-3" style={{ background: "linear-gradient(135deg, rgba(16,185,129,0.06), rgba(5,150,105,0.03))", border: "1px solid rgba(16,185,129,0.2)" }}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -2557,7 +2648,7 @@ export default function CalculateScreen({
 
                 {isProcessing && <ProcessingTimerNotice elapsedSec={elapsedSec} />}
               </div>
-            )}
+            ))}
 
             {/* Scan completion pill */}
             {lastScanMeta && (

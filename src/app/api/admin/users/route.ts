@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/../auth";
 import { prisma } from "@/lib/prisma";
+import { formatPlanTierLabel, normalizePlanTier } from "@/lib/pricing";
 
 const ADMIN_EMAIL = "bimonlangnongsiej@gmail.com";
 
@@ -20,6 +21,9 @@ export async function GET() {
       role: true,
       subscriptionEnd: true,
       pendingPlanDays: true,
+      planTier: true,
+      pendingPlanTier: true,
+      isTrial: true,
       createdAt: true,
       _count: { select: { savedTournaments: true } },
     },
@@ -30,7 +34,7 @@ export async function GET() {
 }
 
 /** PUT /api/admin/users — update subscription for a user (admin only)
- *  Body: { userId: string, days: number } — extends subscription by N days from now
+ *  Body: { userId: string, days: number, planTier?: "NORMAL" | "AUTO" } — assigns pending plan
  *        { userId: string, revoke: true }  — revokes subscription immediately
  */
 export async function PUT(req: Request) {
@@ -40,17 +44,25 @@ export async function PUT(req: Request) {
   }
 
   const body = await req.json();
-  const { userId, days, revoke } = body as { userId: string; days?: number; revoke?: boolean };
+  const { userId, days, planTier, revoke } = body as {
+    userId: string;
+    days?: number;
+    planTier?: string;
+    revoke?: boolean;
+  };
 
   if (!userId) {
     return NextResponse.json({ error: "userId required" }, { status: 400 });
   }
 
   if (revoke) {
-    // Set subscription to past date
     await prisma.user.update({
       where: { id: userId },
-      data: { subscriptionEnd: new Date(0) },
+      data: {
+        subscriptionEnd: new Date(0),
+        pendingPlanDays: null,
+        pendingPlanTier: null,
+      },
     });
     return NextResponse.json({ success: true, message: "Subscription revoked" });
   }
@@ -59,18 +71,24 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "days must be > 0" }, { status: 400 });
   }
 
+  const targetTier = normalizePlanTier(planTier);
+
   // Store as a pending plan — user activates it themselves
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
   await prisma.user.update({
     where: { id: userId },
-    data: { pendingPlanDays: days },
+    data: {
+      pendingPlanDays: days,
+      pendingPlanTier: targetTier,
+    },
   });
 
   return NextResponse.json({
     success: true,
     pendingPlanDays: days,
-    message: `${days}-day plan assigned — user will activate it on their next login`,
+    pendingPlanTier: targetTier,
+    message: `${days}-day ${formatPlanTierLabel(targetTier)} plan assigned — user will activate it on their next login`,
   });
 }
