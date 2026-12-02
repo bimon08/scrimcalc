@@ -4,7 +4,8 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { authFetch } from "@/lib/authFetch";
-import { Crown, ChevronLeft, RefreshCw, Clock, UserCheck, UserX, Search, Activity, Zap, Image, Timer, AlertTriangle, BarChart3 } from "lucide-react";
+import { formatDurationMs, type OcrTrace } from "@/lib/ocrDiagnostics";
+import { Crown, ChevronLeft, ChevronDown, ChevronUp, RefreshCw, Clock, UserCheck, Search, Activity, Zap, Image, Timer, AlertTriangle, BarChart3, Copy } from "lucide-react";
 import { toast } from "sonner";
 
 interface UserRow {
@@ -23,6 +24,7 @@ interface UsageSummary {
   totalCalls: number;
   successCalls: number;
   errorCalls: number;
+  fallbackCalls?: number;
   totalImages: number;
   totalInputTokens: number;
   totalOutputTokens: number;
@@ -42,6 +44,7 @@ interface UsagePerUser {
 
 interface UsageRecent {
   id: string;
+  userId?: string;
   userEmail: string;
   model: string;
   imageCount: number;
@@ -50,6 +53,11 @@ interface UsageRecent {
   durationMs: number;
   status: string;
   errorMessage: string | null;
+  errorCode?: string | null;
+  runId?: string | null;
+  hadFallback?: boolean;
+  jsonRepaired?: boolean;
+  trace?: OcrTrace | null;
   createdAt: string;
 }
 
@@ -58,6 +66,7 @@ interface UsageData {
   summary: UsageSummary;
   perUser: UsagePerUser[];
   perModel: { model: string; calls: number; inputTokens: number; outputTokens: number }[];
+  errorBreakdown?: { errorCode: string; count: number; lastMessage: string }[];
   daily: { date: string; calls: number; images: number; tokens: number }[];
   recent: UsageRecent[];
 }
@@ -83,6 +92,18 @@ export default function AdminPage() {
   const [usageData, setUsageData] = useState<UsageData | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [usageDays, setUsageDays] = useState(30);
+  const [usageStatusFilter, setUsageStatusFilter] = useState<"all" | "error" | "success">("all");
+  const [usageSearch, setUsageSearch] = useState("");
+  const [expandedRunIds, setExpandedRunIds] = useState<Set<string>>(new Set());
+
+  const toggleRunExpand = (id: string) => {
+    setExpandedRunIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (status === "unauthenticated") router.push("/login");
@@ -181,10 +202,7 @@ export default function AdminPage() {
     return n.toString();
   };
 
-  const formatDuration = (ms: number) => {
-    if (ms >= 60000) return `${(ms / 60000).toFixed(1)}m`;
-    return `${(ms / 1000).toFixed(1)}s`;
-  };
+  const formatDuration = formatDurationMs;
 
   const formatTimeAgo = (iso: string) => {
     const diff = Date.now() - new Date(iso).getTime();
@@ -346,22 +364,45 @@ export default function AdminPage() {
         ) : (
           /* ======== USAGE TAB ======== */
           <div className="space-y-4">
-            {/* Time range selector */}
-            <div className="flex gap-1.5">
-              {[7, 30, 90].map((d) => (
+            {/* Time range selector + dev copy */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {[7, 30, 90].map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setUsageDays(d)}
+                    className="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all"
+                    style={{
+                      background: usageDays === d ? "rgba(124,58,237,0.2)" : "rgba(124,58,237,0.06)",
+                      color: usageDays === d ? "#c4b5fd" : "rgba(167,139,250,0.4)",
+                      border: `1px solid ${usageDays === d ? "rgba(124,58,237,0.3)" : "rgba(124,58,237,0.1)"}`,
+                    }}
+                  >
+                    {d}d
+                  </button>
+                ))}
+              </div>
+              {process.env.NODE_ENV === "development" && usageData && (
                 <button
-                  key={d}
-                  onClick={() => setUsageDays(d)}
-                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all"
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(JSON.stringify(usageData, null, 2));
+                      toast.success("All dev API usage data copied");
+                    } catch {
+                      toast.error("Failed to copy");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all active:scale-95"
                   style={{
-                    background: usageDays === d ? "rgba(124,58,237,0.2)" : "rgba(124,58,237,0.06)",
-                    color: usageDays === d ? "#c4b5fd" : "rgba(167,139,250,0.4)",
-                    border: `1px solid ${usageDays === d ? "rgba(124,58,237,0.3)" : "rgba(124,58,237,0.1)"}`,
+                    background: "rgba(245,158,11,0.14)",
+                    border: "1px solid rgba(245,158,11,0.35)",
+                    color: "#fbbf24",
                   }}
                 >
-                  {d}d
+                  <Copy className="h-3 w-3" /> Dev Copy All
                 </button>
-              ))}
+              )}
             </div>
 
             {usageLoading && !usageData ? (
@@ -372,13 +413,33 @@ export default function AdminPage() {
               <>
                 {/* Summary Cards */}
                 <div className="grid grid-cols-2 gap-2">
-                  <StatCard icon={<Zap className="h-4 w-4" />} label="Total API Calls" value={usageData.summary.totalCalls.toString()} color="#a78bfa" />
+                  <StatCard icon={<Zap className="h-4 w-4" />} label="Total API Calls" value={usageData.summary.totalCalls.toString()} sublabel={usageData.summary.fallbackCalls ? `${usageData.summary.fallbackCalls} fallback` : undefined} color="#a78bfa" />
                   <StatCard icon={<BarChart3 className="h-4 w-4" />} label="Total Tokens" value={formatTokens(usageData.summary.totalTokens)} sublabel={`In: ${formatTokens(usageData.summary.totalInputTokens)} / Out: ${formatTokens(usageData.summary.totalOutputTokens)}`} color="#60a5fa" />
                   <StatCard icon={<Image className="h-4 w-4" />} label="Images Processed" value={usageData.summary.totalImages.toString()} color="#4ade80" />
                   <StatCard icon={<Timer className="h-4 w-4" />} label="Avg Response" value={formatDuration(usageData.summary.avgDurationMs)} color="#fbbf24" />
                   <StatCard icon={<Activity className="h-4 w-4" />} label="Success Rate" value={usageData.summary.totalCalls > 0 ? `${((usageData.summary.successCalls / usageData.summary.totalCalls) * 100).toFixed(0)}%` : "—"} color="#4ade80" />
                   <StatCard icon={<AlertTriangle className="h-4 w-4" />} label="Errors" value={usageData.summary.errorCalls.toString()} color={usageData.summary.errorCalls > 0 ? "#f87171" : "#4ade80"} />
                 </div>
+
+                {/* Mapped Error Breakdown */}
+                {usageData.errorBreakdown && usageData.errorBreakdown.length > 0 && (
+                  <div className="rounded-xl p-3.5" style={{ background: "rgba(239,68,68,0.05)", border: "1px solid rgba(239,68,68,0.18)" }}>
+                    <h3 className="text-xs font-bold text-red-300 mb-2 flex items-center gap-1.5">
+                      <AlertTriangle className="h-3 w-3" /> Error Breakdown
+                    </h3>
+                    <div className="space-y-1.5">
+                      {usageData.errorBreakdown.map((eb) => (
+                        <div key={eb.errorCode} className="flex items-start justify-between gap-2 text-[11px]">
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono font-bold text-red-400">{eb.errorCode}</span>
+                            <p className="text-[10px] text-zinc-400 truncate">{eb.lastMessage}</p>
+                          </div>
+                          <span className="text-[11px] font-bold text-red-300 shrink-0">{eb.count}x</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Model breakdown */}
                 {usageData.perModel.length > 0 && (
@@ -425,40 +486,195 @@ export default function AdminPage() {
                   </div>
                 )}
 
-                {/* Recent calls */}
-                {usageData.recent.length > 0 && (
-                  <div className="rounded-xl p-3.5" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(124,58,237,0.1)" }}>
-                    <h3 className="text-xs font-bold text-zinc-400 mb-2 flex items-center gap-1.5">
-                      <Clock className="h-3 w-3" /> Recent API Calls
-                    </h3>
-                    <div className="space-y-1.5">
-                      {usageData.recent.map((r) => (
-                        <div key={r.id} className="flex items-center gap-2 py-1.5" style={{ borderBottom: "1px solid rgba(124,58,237,0.05)" }}>
-                          {/* Status dot */}
-                          <div
-                            className="h-2 w-2 rounded-full shrink-0"
-                            style={{ background: r.status === "success" ? "#4ade80" : "#f87171" }}
-                          />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] font-bold text-white truncate">{r.userEmail.split("@")[0]}</span>
-                              <span className="text-[9px] font-mono text-zinc-500">{r.model.replace("gemini-", "")}</span>
-                            </div>
-                            <div className="flex items-center gap-2 text-[9px] text-zinc-600">
-                              <span>{r.imageCount} img</span>
-                              <span>{formatTokens(r.inputTokens + r.outputTokens)} tok</span>
-                              <span>{formatDuration(r.durationMs)}</span>
-                              {r.errorMessage && (
-                                <span className="text-red-400 truncate">{r.errorMessage}</span>
-                              )}
-                            </div>
-                          </div>
-                          <span className="text-[9px] text-zinc-600 shrink-0">{formatTimeAgo(r.createdAt)}</span>
+                {/* Recent calls + expandable diagnostic traces */}
+                {usageData.recent.length > 0 && (() => {
+                  const q = usageSearch.trim().toLowerCase();
+                  const filteredRecent = usageData.recent.filter((r) => {
+                    if (usageStatusFilter !== "all" && r.status !== usageStatusFilter) return false;
+                    if (!q) return true;
+                    return (
+                      r.userEmail.toLowerCase().includes(q) ||
+                      r.model.toLowerCase().includes(q) ||
+                      (r.errorCode?.toLowerCase().includes(q) ?? false) ||
+                      (r.errorMessage?.toLowerCase().includes(q) ?? false) ||
+                      (r.runId?.toLowerCase().includes(q) ?? false)
+                    );
+                  });
+
+                  return (
+                    <div className="rounded-xl p-3.5 space-y-2.5" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(124,58,237,0.1)" }}>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-bold text-zinc-400 flex items-center gap-1.5">
+                          <Clock className="h-3 w-3" /> Recent API Calls ({filteredRecent.length})
+                        </h3>
+                        <div className="flex gap-1">
+                          {(["all", "error", "success"] as const).map((f) => (
+                            <button
+                              key={f}
+                              onClick={() => setUsageStatusFilter(f)}
+                              className="px-2 py-0.5 rounded text-[10px] font-bold capitalize transition-all"
+                              style={{
+                                background: usageStatusFilter === f ? "rgba(124,58,237,0.25)" : "rgba(255,255,255,0.04)",
+                                color: usageStatusFilter === f ? "#c4b5fd" : "#71717a",
+                              }}
+                            >
+                              {f}
+                            </button>
+                          ))}
                         </div>
-                      ))}
+                      </div>
+
+                      <div className="relative">
+                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-zinc-500" />
+                        <input
+                          value={usageSearch}
+                          onChange={(e) => setUsageSearch(e.target.value)}
+                          placeholder="Filter by email, model, error code, or runId…"
+                          className="w-full pl-8 pr-3 py-1.5 rounded-lg text-[11px] text-white placeholder-zinc-600 focus:outline-none"
+                          style={{ background: "rgba(124,58,237,0.06)", border: "1px solid rgba(124,58,237,0.14)" }}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {filteredRecent.length === 0 ? (
+                          <p className="text-center py-4 text-[11px] text-zinc-600">No matching calls</p>
+                        ) : (
+                          filteredRecent.map((r) => {
+                            const isExpanded = expandedRunIds.has(r.id);
+                            const trace = r.trace;
+                            return (
+                              <div key={r.id} className="rounded-lg transition-colors" style={{ borderBottom: "1px solid rgba(124,58,237,0.08)", background: isExpanded ? "rgba(124,58,237,0.06)" : "transparent" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRunExpand(r.id)}
+                                  className="w-full flex items-center gap-2 py-2 px-1.5 text-left"
+                                >
+                                  <div
+                                    className="h-2 w-2 rounded-full shrink-0"
+                                    style={{ background: r.status === "success" ? "#4ade80" : "#f87171" }}
+                                  />
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[10px] font-bold text-white truncate max-w-[140px]">{r.userEmail}</span>
+                                      <span className="text-[9px] font-mono text-zinc-400">{r.model.replace("gemini-", "")}</span>
+                                      {r.errorCode && (
+                                        <span className="text-[8px] font-mono font-bold px-1 py-0.5 rounded bg-red-500/15 text-red-400">{r.errorCode}</span>
+                                      )}
+                                      {r.hadFallback && (
+                                        <span className="text-[8px] font-bold px-1 py-0.5 rounded bg-amber-500/15 text-amber-300">fallback</span>
+                                      )}
+                                      {r.jsonRepaired && (
+                                        <span className="text-[8px] font-bold px-1 py-0.5 rounded bg-sky-500/15 text-sky-300">repaired</span>
+                                      )}
+                                      {r.runId && (
+                                        <span className="text-[8px] font-mono text-zinc-600">#{r.runId}</span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2 text-[9px] text-zinc-500 mt-0.5">
+                                      <span>{r.imageCount} img</span>
+                                      <span>{formatTokens(r.inputTokens + r.outputTokens)} tok</span>
+                                      <span>{formatDuration(r.durationMs)}</span>
+                                      {r.errorMessage && (
+                                        <span className="text-red-400 truncate">{r.errorMessage}</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <span className="text-[9px] text-zinc-600 shrink-0">{formatTimeAgo(r.createdAt)}</span>
+                                  {isExpanded ? <ChevronUp className="h-3 w-3 text-zinc-500 shrink-0" /> : <ChevronDown className="h-3 w-3 text-zinc-500 shrink-0" />}
+                                </button>
+
+                                {isExpanded && (
+                                  <div className="px-3 pb-3 pt-1 space-y-2 text-[10px] border-t border-violet-500/10">
+                                    {r.errorMessage && (
+                                      <div className="p-2 rounded bg-red-500/10 border border-red-500/20 text-red-300 break-words">
+                                        <span className="font-bold">{r.errorCode ?? "ERROR"}: </span>
+                                        {r.errorMessage}
+                                        {trace?.rawError && trace.rawError !== r.errorMessage && (
+                                          <p className="text-[9px] text-red-400/80 font-mono mt-1 break-all">Raw: {trace.rawError}</p>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {trace ? (
+                                      <>
+                                        <div className="grid grid-cols-2 gap-1.5 text-[9px] text-zinc-400">
+                                          <div>Stage: <span className="text-white font-mono">{trace.stageReached}</span></div>
+                                          <div>Key: <span className="text-white font-mono">#{trace.keyIndex ?? "?"}/{trace.totalKeys ?? "?"} ({trace.keyHint ?? "?"})</span></div>
+                                          {trace.tournamentName && (
+                                            <div className="col-span-2 truncate">Tournament: <span className="text-white">{trace.tournamentName}</span> ({trace.teamCount ?? 0} teams)</div>
+                                          )}
+                                          {trace.images && (
+                                            <div className="col-span-2">
+                                              Payload: <span className="text-white font-mono">{trace.images.count} imgs · {trace.images.totalOrigKB}KB → {trace.images.totalPrepKB}KB · req {trace.images.payloadKB}KB</span>
+                                            </div>
+                                          )}
+                                          {trace.timings && (
+                                            <div className="col-span-2">
+                                              Timings: <span className="text-white font-mono">cfg {trace.timings.configMs ?? 0}ms · prep {trace.timings.prepMs ?? 0}ms · ai {trace.timings.geminiMs ?? 0}ms · parse {trace.timings.parseMs ?? 0}ms</span>
+                                            </div>
+                                          )}
+                                          {trace.result && (
+                                            <div className="col-span-2">
+                                              Output: <span className="text-emerald-300 font-mono">{trace.result.groupsCount ?? 0} groups · {trace.result.matchesDetected ?? 0} matches · finish={trace.result.finishReason ?? "?"}{typeof trace.result.thoughtsTokens === "number" ? ` · thoughts=${trace.result.thoughtsTokens}` : ""}</span>
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        {trace.attempts && trace.attempts.length > 0 && (
+                                          <div className="space-y-1">
+                                            <p className="text-[9px] font-bold text-zinc-400 uppercase tracking-wider">Attempts ({trace.attempts.length})</p>
+                                            <div className="space-y-1">
+                                              {trace.attempts.map((a, idx) => (
+                                                <div key={idx} className="p-1.5 rounded bg-black/30 border border-white/5 font-mono text-[9px]">
+                                                  <div className="flex items-center justify-between gap-2">
+                                                    <span className={a.httpStatus && a.httpStatus < 300 ? "text-emerald-400" : "text-amber-300"}>
+                                                      #{idx + 1} {a.model} (try {a.attempt}, key #{a.keyIndex} {a.keyHint})
+                                                    </span>
+                                                    <span className="text-zinc-400 shrink-0">
+                                                      {a.httpStatus ?? "NET"} · {a.durationMs >= 1000 ? formatDuration(a.durationMs) : `${a.durationMs}ms`}
+                                                    </span>
+                                                  </div>
+                                                  {(a.errorCode || a.message) && (
+                                                    <p className="text-red-300/90 mt-0.5 break-all">
+                                                      {a.errorCode ? `[${a.errorCode}] ` : ""}{a.message}
+                                                    </p>
+                                                  )}
+                                                </div>
+                                              ))}
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        {trace.client?.userAgent && (
+                                          <p className="text-[9px] text-zinc-500 break-all font-mono">
+                                            UA: {trace.client.userAgent}
+                                          </p>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            navigator.clipboard.writeText(JSON.stringify(trace, null, 2));
+                                            toast.success("Trace JSON copied");
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 text-[9px] font-bold"
+                                        >
+                                          <Copy className="h-2.5 w-2.5" /> Copy trace JSON
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <p className="text-[9px] text-zinc-500 italic">Legacy log entry (no structured trace)</p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </>
             ) : (
               <p className="text-center py-12 text-sm text-zinc-600">No usage data</p>

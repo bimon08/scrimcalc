@@ -19,6 +19,7 @@ import { parseTeamPaste } from "@/lib/parseTeam";
 import { generatePrompt } from "@/lib/prompt";
 import { authFetch } from "@/lib/authFetch";
 import { normalizeGeminiData, mergeGeminiData, uniquePlayers, autoAssignAndEnrich } from "@/lib/gemini";
+import { identifyPostHogUser } from "@/lib/posthog";
 import SubscriptionNudge from "@/components/subscription-gate";
 import ActivationPopup from "@/components/activation-popup";
 
@@ -97,6 +98,17 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   } = useCloudSync();
   const sub = useSubscription();
   const { guard } = sub;
+
+  useEffect(() => {
+    if (session?.user?.id) {
+      identifyPostHogUser({
+        id: session.user.id,
+        email: session.user.email,
+        name: session.user.name,
+        role: session.user.role,
+      });
+    }
+  }, [session?.user?.id, session?.user?.email, session?.user?.name, session?.user?.role]);
 
   // Auto-show activation popup when user has a pending plan
   useEffect(() => {

@@ -1,129 +1,919 @@
 "use client";
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Trash2, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ClipboardPaste, Trophy, Upload, Camera, Loader2, ImageIcon, X as XIcon, Eye, Plus } from "lucide-react";
+import { Trash2, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ClipboardPaste, Trophy, Upload, Camera, Loader2, ImageIcon, X as XIcon, Eye, Plus, Copy, Check, Clock, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
-import { Tournament, AssignedGroup, StandingRow, DEFAULT_BGMI_POINTS, Team } from "@/lib/types";
+import { Tournament, AssignedGroup, StandingRow, DEFAULT_BGMI_POINTS } from "@/lib/types";
+import { authFetch } from "@/lib/authFetch";
+import { capturePostHogEvent } from "@/lib/posthog";
+import {
+  generateDirectPrompt,
+  generateMatchGroupingPrompt,
+  generateSingleMatchPrompt,
+} from "@/lib/prompt";
+import {
+  RawGeminiOutput,
+  buildImageChunks,
+  mergeSingleMatchOcrResults,
+  parseGeminiJson,
+  sortFilesNaturally,
+  validateMatchGroups,
+} from "@/lib/ocrMerge";
+import {
+  OcrAttemptLog,
+  OcrErrorCode,
+  OcrImageMeta,
+  OcrStage,
+  OcrThinkingLevel,
+  OcrTrace,
+  createOcrRunId,
+  formatDurationMs,
+  formatElapsedSeconds,
+  getFriendlyOcrMessage,
+  mapGeminiHttpError,
+  mapOcrException,
+  resolveOcrThinkingLevel,
+  summarizeAttemptErrorCode,
+} from "@/lib/ocrDiagnostics";
+import {
+  OcrKeyEntry,
+  PersistedKeyRotationState,
+  loadKeyRotationState,
+  mergeKeyRotationStates,
+  planOcrKeyOrder,
+  recordKeyCooldownState,
+  recordKeySuccessState,
+  saveKeyRotationState,
+  selectCandidateKeyPool,
+} from "@/lib/ocrKeyRotation";
 import GroupFilterDropdown from "./GroupFilterDropdown";
 
-// ── Client-side OCR helpers (replicate server logic for direct browser → Gemini calls) ──
+const IS_DEV = process.env.NODE_ENV === "development";
+const DEV_RUNS_STORAGE_KEY = "scrimcalc-dev-ocr-runs";
 
-/** Build the Gemini prompt for direct OCR (all images in one call) */
-function buildDirectPrompt(teams: Team[]): string {
-  const hasTeams = teams.length > 0;
-
-  const rosterSection = hasTeams
-    ? `\nREGISTERED TEAMS (${teams.length}):\n${teams
-    .map((t, i) => {
-      const playerList =
-        t.players && t.players.length > 0
-          ? ` — Players: ${t.players.join(", ")}`
-          : "";
-      return `${i + 1}. ${t.name}${playerList}`;
-    })
-    .join("\n")}\n`
-    : "";
-
-  return `Extract BGMI scoreboard stats from the screenshots provided.
-${rosterSection}
-BGMI SCOREBOARD LAYOUT:
-- LEFT PANEL: #1 (crown icon) and #2 (silver icon) teams — each shows player rows: "[Name] ... [N finishes]"
-- RIGHT PANEL: Positions #3–#14 in separate blocks, each block has a position header + player rows
-- Each player row: "[PlayerName]    [N finishes]" — the digit BEFORE the word "finishes" is their KILL COUNT
-- Players in the same position block = teammates (max 4 per squad)
-- Multiple screenshots per match (scrollable view). Same #1 and #2 teams = same match.
-- Read ALL position blocks visible, including partially visible ones at screen edges.
-
-DIGIT READING — CRITICAL:
-- Zoom into each "N finishes" text mentally. The digit is small but distinct:
-  • "1 finishes" has a single vertical stroke with a small top serif — do NOT confuse with "0" (round/oval shape)
-  • "3 finishes" has two curved bumps on the right — do NOT confuse with "2" (flat bottom horizontal stroke)
-  • "0 finishes" is a closed oval/circle — only output 0 if you clearly see the oval
-- If a digit is ambiguous between 0 and 1, lean toward 1 (1-kill is far more common than 0-kill for a visible player)
-- NEVER default any kill count to 0. Read each one individually.
-
-PLAYER NAME MATCHING:
-- If a registered team roster is provided above, match each in-game name to the closest registered player
-- In-game names often differ slightly from registered names (extra symbols, case changes, Unicode variants)
-- Use the EXACT in-game name as shown on screen in the output (do not substitute the registered name)
-
-TASK:
-1. Group images by match (same #1/#2 = same match). Label M1, M2, M3…
-2. For each match, read EVERY position block: position number, exact player names (preserve Unicode/symbols), and kill counts
-3. Match players to registered teams. Unmatched players → use group letters A, B, C…
-4. NEVER merge two position blocks into one group. Each position block = exactly one group.
-5. Do NOT calculate points. Only output positions and kills.
-6. VERIFICATION: After extracting all data, re-read each kill count digit one more time.
-
-OUTPUT FORMAT — CRITICAL RULES:
-- Wrap the JSON in a \\\`\\\`\\\`json code block
-- Output COMPACT/MINIFIED JSON on a single line (no indentation, no newlines inside the JSON)
-- The ENTIRE JSON must be complete and valid — never stop mid-way
-- Do NOT write anything after the closing \\\`\\\`\\\` of the code block — no summary, no explanation, nothing
-
-Example output format:
-\\\`\\\`\\\`json
-{"matches_detected":4,"groups":[{"group":"TeamName","players":["Player1","Player2"],"matches":[{"match":1,"position":1,"playerKills":{"Player1":5,"Player2":3}}]}]}
-\\\`\\\`\\\`
-
-RULES:
-- One position block = one group entry. Never combine blocks.
-- Player names EXACTLY as on screen — preserve all Unicode, CJK, special chars, superscripts, subscripts
-- "players" = union of all unique players seen across ALL matches for that group
-- Skip matches where a team doesn't appear at all`;
+interface DevTimelineEvent {
+  tMs: number;
+  event: string;
+  detail?: unknown;
 }
 
-/** Extract JSON from Gemini response text */
-function extractJsonFromText(text: string): string {
-  const fenced = text.match(/```(?:json)?\s*\n?([\s\S]*?)```/);
-  if (fenced) return fenced[1].trim();
-  const braceStart = text.indexOf("{");
-  const braceEnd = text.lastIndexOf("}");
-  if (braceStart !== -1 && braceEnd > braceStart)
-    return text.slice(braceStart, braceEnd + 1);
-  return text.trim();
+interface DevOcrRunRecord {
+  runId: string;
+  startedAt: string;
+  finishedAt?: string;
+  status: "running" | "success" | "error";
+  stageReached: OcrStage;
+  tournamentId: string;
+  tournamentName: string;
+  teamCount: number;
+  config?: {
+    keyIndex?: number;
+    keyHint?: string;
+    totalKeys?: number;
+    selectionReason?: string;
+    cooledKeys?: number[];
+    models?: string[];
+  };
+  promptChars?: number;
+  images?: OcrTrace["images"];
+  timings?: OcrTrace["timings"];
+  attempts: OcrAttemptLog[];
+  timeline: DevTimelineEvent[];
+  geminiResponse?: {
+    usedModel?: string;
+    finishReason?: string;
+    blockReason?: string;
+    usageMetadata?: unknown;
+    thoughtsTokens?: number;
+    rawTextLength?: number;
+    rawTextPreview?: string;
+    jsonRepaired?: boolean;
+    hadFallback?: boolean;
+    parsedGroupsCount?: number;
+    parsedMatchesDetected?: number;
+    parsedGroupNames?: string[];
+  };
+  errorCode?: OcrErrorCode;
+  friendlyMessage?: string;
+  rawError?: string;
+  logApiStatus?: { ok: boolean; httpStatus: number; response?: unknown };
 }
 
-/** Repair truncated/malformed JSON — close unclosed brackets, fix trailing commas */
-function repairTruncatedJson(jsonStr: string): string {
-  let s = jsonStr.trim();
+function loadDevRuns(): DevOcrRunRecord[] {
+  if (!IS_DEV || typeof window === "undefined") return [];
+  try {
+    const raw = sessionStorage.getItem(DEV_RUNS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as DevOcrRunRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
 
-  while (s.length > 0) {
-    const last = s[s.length - 1];
-    if (last === '}' || last === ']' || last === '"' || last === 'e' || last === 'l' || /\d/.test(last)) break;
-    s = s.slice(0, -1);
+function persistDevRun(record: DevOcrRunRecord) {
+  if (!IS_DEV || typeof window === "undefined") return;
+  try {
+    const existing = loadDevRuns().filter((r) => r.runId !== record.runId);
+    const updated = [record, ...existing].slice(0, 10);
+    sessionStorage.setItem(DEV_RUNS_STORAGE_KEY, JSON.stringify(updated));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+interface OcrUiError {
+  message: string;
+  code: OcrErrorCode;
+  runId: string;
+  debugText: string;
+}
+
+interface OcrConfigResponse {
+  key: string;
+  keyIndex?: number;
+  rawKeyIndex?: number;
+  keyHint?: string;
+  totalKeys?: number;
+  keys?: OcrKeyEntry[];
+  models: string[];
+}
+
+interface SharedModelState {
+  deadModels: Set<string>;
+  overloadedModels: Set<string>;
+  noMinimalModels: Set<string>;
+  downToLowModels: Set<string>;
+  plainOnlyModels: Set<string>;
+  noJsonMimeModels: Set<string>;
+  cooledKeyIndices: Set<number>;
+  timedOutKeysByModel: Map<string, Set<number>>;
+  overloadedKeysByModel: Map<string, Set<number>>;
+}
+
+interface PreparedPart {
+  fullPart: GeminiInlinePart;
+  meta: OcrImageMeta;
+  byteSize: number;
+}
+
+const OVERLOAD_COOLDOWN_MS = 3 * 60_000;
+const OVERLOAD_STORAGE_KEY = "scrimcalc-ocr-overloaded";
+
+function loadPersistedOverloads(): Map<string, number> {
+  const map = new Map<string, number>();
+  if (typeof window === "undefined") return map;
+  try {
+    const raw =
+      localStorage.getItem(OVERLOAD_STORAGE_KEY) ?? sessionStorage.getItem(OVERLOAD_STORAGE_KEY);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    const now = Date.now();
+    for (const [m, ts] of Object.entries(parsed)) {
+      if (typeof ts === "number" && now - ts < OVERLOAD_COOLDOWN_MS) {
+        map.set(m, ts);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return map;
+}
+
+function savePersistedOverloads(map: Map<string, number>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(OVERLOAD_STORAGE_KEY, JSON.stringify(Object.fromEntries(map.entries())));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function OcrErrorBanner({ error }: { error: OcrUiError }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(error.debugText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error("Could not copy error details");
+    }
+  };
+
+  return (
+    <div
+      className="px-3 py-2.5 rounded-lg text-xs space-y-1.5"
+      style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.22)", color: "#f87171" }}
+    >
+      <p className="font-medium leading-snug">{error.message}</p>
+      <div className="flex items-center justify-between gap-2 text-[10px]" style={{ color: "rgba(248,113,113,0.72)" }}>
+        <span className="font-mono truncate">Ref: {error.runId} · {error.code}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 transition-colors shrink-0"
+        >
+          {copied ? <><Check className="h-2.5 w-2.5" /> Copied</> : <><Copy className="h-2.5 w-2.5" /> Copy log</>}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface LastScanMeta {
+  durationMs: number;
+  matchesDetected?: number;
+  screenshotCount?: number;
+  model?: string;
+}
+
+function ProcessingTimerNotice({ elapsedSec }: { elapsedSec: number }) {
+  return (
+    <div className="flex justify-center">
+      <div
+        className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px]"
+        style={{
+          background: "rgba(16,185,129,0.07)",
+          border: "1px solid rgba(16,185,129,0.16)",
+          color: "rgba(167,243,208,0.8)",
+        }}
+      >
+        <span className="font-medium">Don&apos;t close while processing</span>
+        <span style={{ color: "rgba(52,211,153,0.35)" }}>·</span>
+        <span className="inline-flex items-center gap-1 font-mono font-bold text-emerald-300 tabular-nums shrink-0">
+          <Clock className="h-2.5 w-2.5 text-emerald-400" />
+          {formatElapsedSeconds(elapsedSec)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+interface GeminiInlinePart {
+  inline_data: { mime_type: string; data: string };
+}
+
+type GeminiContentPart = { text: string } | GeminiInlinePart;
+
+interface GeminiCallResult {
+  usedModel: string;
+  usedKey: OcrKeyEntry;
+  textContent: string;
+  inputTokens: number;
+  outputTokens: number;
+  thoughtsTokens: number;
+  finishReason?: string;
+  blockReason?: string;
+  usageMetadata?: unknown;
+}
+
+async function callGeminiWithFailover(opts: {
+  runId: string;
+  label: string;
+  parts: GeminiContentPart[];
+  thinkingLevel: OcrThinkingLevel | ((model: string) => OcrThinkingLevel);
+  maxOutputTokens: number;
+  timeoutMs?: number;
+  hedgeAfterMs?: number;
+  hedgeRetryPrimaryFirst?: boolean;
+  preferSingleSweepOnOverload?: boolean;
+  models: string[];
+  keyPool: OcrKeyEntry[];
+  startKeyOffset: number;
+  sharedState: SharedModelState;
+  attempts: OcrAttemptLog[];
+  onStage?: (msg: string) => void;
+  onEvent?: (event: string, detail?: unknown) => void;
+  onOverload?: (model: string) => void;
+  onModelRecovered?: (model: string) => void;
+  onKeyUsed?: (keyIndex: number) => void;
+  onKeyCooldown?: (keyIndex: number, reason: string) => void;
+}): Promise<GeminiCallResult> {
+  const {
+    runId,
+    label,
+    parts,
+    thinkingLevel,
+    maxOutputTokens,
+    timeoutMs = 120_000,
+    hedgeAfterMs,
+    hedgeRetryPrimaryFirst = false,
+    preferSingleSweepOnOverload = false,
+    models,
+    keyPool,
+    startKeyOffset,
+    sharedState,
+    attempts,
+    onStage,
+    onEvent,
+    onOverload,
+    onModelRecovered,
+    onKeyUsed,
+    onKeyCooldown,
+  } = opts;
+
+  const contents = [{ parts }];
+  const maxKeyRounds = Math.min(keyPool.length, 5);
+  const badKeyIndices = new Set<number>();
+  const triedModelKeyPairs = new Set<string>();
+  const initialHealthyKeyCount = selectCandidateKeyPool(
+    keyPool,
+    badKeyIndices,
+    sharedState.cooledKeyIndices,
+  ).length;
+  let lastTransientError: string | null = null;
+  let globalWon = false;
+
+  const executeModelList = async (laneOpts: {
+    laneModels: string[];
+    keyOffset: number;
+    laneSignal: AbortSignal;
+    fallbackTimeoutCapMs: number;
+    maxLaneKeyRounds: number;
+    allowMultiPass: boolean;
+    markFallbackUi: boolean;
+    onKeyTried?: (keyIndex: number) => void;
+  }): Promise<GeminiCallResult> => {
+    const {
+      laneModels,
+      keyOffset,
+      laneSignal,
+      fallbackTimeoutCapMs,
+      maxLaneKeyRounds,
+      allowMultiPass,
+      markFallbackUi,
+      onKeyTried,
+    } = laneOpts;
+
+    for (let keyRound = 0; keyRound < maxLaneKeyRounds; keyRound++) {
+      if (globalWon || laneSignal.aborted) {
+        throw new Error("LANE_ABORTED");
+      }
+
+      const allowCooledFallback =
+        keyRound > 0 && initialHealthyKeyCount > 0 && keyRound >= initialHealthyKeyCount;
+
+      let shouldRotateKey = false;
+      let sawTransient = false;
+      let sawKeyAuthOrRateLimit = false;
+      const maxPasses = allowMultiPass && keyPool.length <= 1 ? 2 : 1;
+
+      for (let pass = 0; pass < maxPasses; pass++) {
+        if (pass > 0) {
+          onStage?.("Analyzing screenshots…");
+          await new Promise((r) => setTimeout(r, 1500 * pass));
+        }
+
+        const orderedModels = [
+          ...laneModels.filter(
+            (m) => !sharedState.deadModels.has(m) && !sharedState.overloadedModels.has(m),
+          ),
+          ...laneModels.filter(
+            (m) => !sharedState.deadModels.has(m) && sharedState.overloadedModels.has(m),
+          ),
+        ];
+
+        for (let modelIdx = 0; modelIdx < orderedModels.length; modelIdx++) {
+          if (globalWon || laneSignal.aborted) {
+            throw new Error("LANE_ABORTED");
+          }
+
+          const model = orderedModels[modelIdx];
+          if (sharedState.deadModels.has(model)) continue;
+
+          // Re-check pool on each attempt so keys cooled mid-run aren't hit again right away
+          const candidatePool = allowCooledFallback
+            ? (() => {
+                const nonBad = keyPool.filter((k) => !badKeyIndices.has(k.keyIndex));
+                return nonBad.length > 0 ? nonBad : keyPool;
+              })()
+            : selectCandidateKeyPool(keyPool, badKeyIndices, sharedState.cooledKeyIndices);
+
+          // Alternate across healthy API keys and avoid repeating identical failed (model, key) pairs
+          const rotatedCandidate =
+            candidatePool[(keyOffset + keyRound + modelIdx) % candidatePool.length];
+          const untriedCandidate = !triedModelKeyPairs.has(`${model}:${rotatedCandidate.keyIndex}`)
+            ? rotatedCandidate
+            : candidatePool.find((k) => !triedModelKeyPairs.has(`${model}:${k.keyIndex}`));
+          if (!untriedCandidate && !(allowMultiPass && keyPool.length <= 1 && pass > 0)) {
+            continue;
+          }
+          const activeKey = untriedCandidate ?? rotatedCandidate;
+          triedModelKeyPairs.add(`${model}:${activeKey.keyIndex}`);
+          onKeyTried?.(activeKey.keyIndex);
+
+          if (markFallbackUi || modelIdx > 0 || keyRound > 0) {
+            onStage?.("Analyzing screenshots…");
+          }
+
+          const hasRemainingFallback =
+            modelIdx < orderedModels.length - 1 || keyRound < maxLaneKeyRounds - 1;
+          const attemptTimeoutMs =
+            hasRemainingFallback || maxLaneKeyRounds < maxKeyRounds
+              ? Math.min(timeoutMs, fallbackTimeoutCapMs)
+              : timeoutMs;
+
+          for (let configTry = 0; configTry < 3; configTry++) {
+            if (globalWon || laneSignal.aborted) {
+              throw new Error("LANE_ABORTED");
+            }
+            if (typeof navigator !== "undefined" && !navigator.onLine) {
+              throw new Error("OFFLINE: No internet connection");
+            }
+
+            const requestedThinking =
+              typeof thinkingLevel === "function" ? thinkingLevel(model) : thinkingLevel;
+            const effectiveThinking = sharedState.plainOnlyModels.has(model)
+              ? null
+              : requestedThinking === "MEDIUM" && sharedState.downToLowModels.has(model)
+                ? "LOW"
+                : requestedThinking === "MINIMAL" && sharedState.noMinimalModels.has(model)
+                  ? "LOW"
+                  : requestedThinking;
+            const skipJsonMime = sharedState.noJsonMimeModels.has(model);
+            const generationConfig: Record<string, unknown> = {
+              temperature: 0,
+              maxOutputTokens,
+              ...(!skipJsonMime ? { responseMimeType: "application/json" } : {}),
+              ...(effectiveThinking ? { thinkingConfig: { thinkingLevel: effectiveThinking } } : {}),
+            };
+
+            const bodyToSend = JSON.stringify({ contents, generationConfig });
+            const attemptNum = attempts.length + 1;
+            const attemptStart = Date.now();
+            const controller = new AbortController();
+            const onLaneAbort = () => controller.abort();
+            laneSignal.addEventListener("abort", onLaneAbort, { once: true });
+            const timeoutId = window.setTimeout(() => controller.abort(), attemptTimeoutMs);
+
+            try {
+              const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${activeKey.key}`;
+              const res = await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: bodyToSend,
+                signal: controller.signal,
+              });
+              window.clearTimeout(timeoutId);
+              laneSignal.removeEventListener("abort", onLaneAbort);
+
+              if (globalWon || laneSignal.aborted) {
+                throw new Error("LANE_ABORTED");
+              }
+
+              const attemptDuration = Date.now() - attemptStart;
+
+              if (res.ok) {
+                const geminiResult = (await res.json()) as Record<string, unknown>;
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const candidate = (geminiResult as any)?.candidates?.[0];
+                const finishReason: string | undefined = candidate?.finishReason;
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const blockReason: string | undefined = (geminiResult as any)?.promptFeedback?.blockReason;
+                const textContent: string | undefined = candidate?.content?.parts?.[0]?.text;
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const usageMetadata = (geminiResult as any)?.usageMetadata;
+                const inputTokens: number = usageMetadata?.promptTokenCount ?? 0;
+                const outputTokens: number = usageMetadata?.candidatesTokenCount ?? 0;
+                const thoughtsTokens: number = usageMetadata?.thoughtsTokenCount ?? 0;
+
+                attempts.push({
+                  model,
+                  attempt: attemptNum,
+                  keyIndex: activeKey.keyIndex,
+                  keyHint: activeKey.keyHint,
+                  httpStatus: res.status,
+                  durationMs: attemptDuration,
+                });
+
+                onEvent?.("gemini_ok", {
+                  label,
+                  model,
+                  attempt: attemptNum,
+                  keyIndex: activeKey.keyIndex,
+                  thinking: effectiveThinking ?? "default",
+                  jsonMode: !skipJsonMime,
+                  thoughtsTokens,
+                  durationMs: attemptDuration,
+                });
+
+                if (IS_DEV) {
+                  console.info(`[AutoScan][${runId}][${label}] Gemini OK`, {
+                    model,
+                    attempt: attemptNum,
+                    keyIndex: activeKey.keyIndex,
+                    keyHint: activeKey.keyHint,
+                    thinking: effectiveThinking ?? "default",
+                    thoughtsTokens,
+                    durationMs: attemptDuration,
+                  });
+                }
+
+                if (!textContent) {
+                  if (blockReason || finishReason === "SAFETY" || finishReason === "RECITATION") {
+                    throw new Error(`SAFETY_BLOCKED: ${blockReason || finishReason}`);
+                  }
+                  throw new Error(`No response text from Gemini (finishReason=${finishReason ?? "unknown"})`);
+                }
+
+                sharedState.overloadedModels.delete(model);
+                onModelRecovered?.(model);
+
+                return {
+                  usedModel: model,
+                  usedKey: activeKey,
+                  textContent,
+                  inputTokens,
+                  outputTokens,
+                  thoughtsTokens,
+                  finishReason,
+                  blockReason,
+                  usageMetadata,
+                };
+              }
+
+              const errBody = await res.text();
+              const mapped = mapGeminiHttpError(res.status, errBody);
+              attempts.push({
+                model,
+                attempt: attemptNum,
+                keyIndex: activeKey.keyIndex,
+                keyHint: activeKey.keyHint,
+                httpStatus: res.status,
+                errorCode: mapped.errorCode,
+                geminiStatus: mapped.geminiStatus,
+                message: `${label}: ${mapped.message}`,
+                durationMs: attemptDuration,
+              });
+              lastTransientError = mapped.message;
+
+              onEvent?.("gemini_attempt_failed", {
+                label,
+                model,
+                attempt: attemptNum,
+                httpStatus: res.status,
+                errorCode: mapped.errorCode,
+                durationMs: attemptDuration,
+              });
+
+              if (IS_DEV) {
+                console.warn(`[AutoScan][${runId}][${label}] attempt failed`, {
+                  model,
+                  attempt: attemptNum,
+                  keyIndex: activeKey.keyIndex,
+                  keyHint: activeKey.keyHint,
+                  httpStatus: res.status,
+                  errorCode: mapped.errorCode,
+                  message: mapped.message,
+                  durationMs: attemptDuration,
+                });
+              }
+
+              capturePostHogEvent("ocr_model_attempt", {
+                runId,
+                label,
+                model,
+                attempt: attemptNum,
+                keyIndex: activeKey.keyIndex,
+                httpStatus: res.status,
+                errorCode: mapped.errorCode,
+                durationMs: attemptDuration,
+              });
+
+              if (res.status === 400) {
+                let retriedInline = false;
+                if (effectiveThinking && /thinking/i.test(mapped.message)) {
+                  if (effectiveThinking === "MEDIUM" && !sharedState.downToLowModels.has(model)) {
+                    sharedState.downToLowModels.add(model);
+                  } else if (effectiveThinking === "MINIMAL" && !sharedState.noMinimalModels.has(model)) {
+                    sharedState.noMinimalModels.add(model);
+                  } else {
+                    sharedState.plainOnlyModels.add(model);
+                  }
+                  retriedInline = true;
+                }
+                if (!skipJsonMime && /response.?mime|json/i.test(mapped.message)) {
+                  sharedState.noJsonMimeModels.add(model);
+                  retriedInline = true;
+                }
+                if (retriedInline) continue;
+              }
+
+              if (mapped.errorCode === "MODEL_NOT_FOUND") {
+                sharedState.deadModels.add(model);
+                break;
+              }
+
+              if (mapped.errorCode === "MODEL_OVERLOADED") {
+                const overloadedSet =
+                  sharedState.overloadedKeysByModel.get(model) ?? new Set<number>();
+                overloadedSet.add(activeKey.keyIndex);
+                sharedState.overloadedKeysByModel.set(model, overloadedSet);
+
+                const hasAnotherHealthyKeyForPrimary =
+                  modelIdx === 0 &&
+                  candidatePool.some(
+                    (k) =>
+                      !badKeyIndices.has(k.keyIndex) &&
+                      !triedModelKeyPairs.has(`${model}:${k.keyIndex}`),
+                  );
+                // Retry primary on a second key only if the 503 failed fast; slow 503s escalate straight to backup
+                const shouldRetryPrimaryAnotherKey =
+                  hasAnotherHealthyKeyForPrimary && attemptDuration < 4000;
+
+                if (
+                  overloadedSet.size >= Math.max(Math.min(keyPool.length, 2), 1) ||
+                  !shouldRetryPrimaryAnotherKey
+                ) {
+                  sharedState.overloadedModels.add(model);
+                }
+
+                // Only persist overload cooldown across scans if multiple keys (or single-key) fail repeatedly
+                if (overloadedSet.size >= Math.max(Math.min(keyPool.length, 2), 1) && (keyPool.length > 1 || attemptNum > 1)) {
+                  onOverload?.(model);
+                }
+
+                if (shouldRetryPrimaryAnotherKey) {
+                  modelIdx--;
+                  sawTransient = true;
+                  break;
+                }
+              }
+
+              if (
+                mapped.errorCode === "INVALID_API_KEY" ||
+                mapped.errorCode === "PERMISSION_DENIED"
+              ) {
+                badKeyIndices.add(activeKey.keyIndex);
+                onKeyCooldown?.(activeKey.keyIndex, mapped.errorCode);
+                sawKeyAuthOrRateLimit = true;
+                shouldRotateKey = true;
+                break;
+              }
+
+              if (mapped.errorCode === "RATE_LIMITED") {
+                const isModelOnlyQuota = /limit:\s*0|PerDay/i.test(mapped.message);
+                if (!isModelOnlyQuota) {
+                  sharedState.cooledKeyIndices.add(activeKey.keyIndex);
+                  onKeyCooldown?.(activeKey.keyIndex, mapped.errorCode);
+                }
+                sawKeyAuthOrRateLimit = true;
+              }
+
+              if (mapped.rotateKey && !mapped.skipModel) {
+                sawKeyAuthOrRateLimit = true;
+                shouldRotateKey = true;
+                break;
+              }
+
+              if (mapped.retrySameModel || mapped.skipModel) {
+                sawTransient = true;
+                if (mapped.rotateKey) shouldRotateKey = true;
+                break;
+              }
+
+              throw new Error(mapped.message);
+            } catch (fetchErr) {
+              window.clearTimeout(timeoutId);
+              laneSignal.removeEventListener("abort", onLaneAbort);
+              if (
+                globalWon ||
+                laneSignal.aborted ||
+                (fetchErr instanceof Error && fetchErr.message === "LANE_ABORTED")
+              ) {
+                throw new Error("LANE_ABORTED");
+              }
+              if (
+                fetchErr instanceof Error &&
+                /OFFLINE|SAFETY_BLOCKED|No response text|payload size exceeds/i.test(fetchErr.message)
+              ) {
+                throw fetchErr;
+              }
+              const attemptDuration = Date.now() - attemptStart;
+              const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+              const mapped = mapOcrException(fetchErr, "gemini", isOffline);
+              lastTransientError = mapped.rawMessage;
+
+              attempts.push({
+                model,
+                attempt: attemptNum,
+                keyIndex: activeKey.keyIndex,
+                keyHint: activeKey.keyHint,
+                httpStatus: null,
+                errorCode: mapped.errorCode,
+                message: `${label}: ${mapped.rawMessage}`,
+                durationMs: attemptDuration,
+              });
+
+              onEvent?.("gemini_fetch_exception", {
+                label,
+                model,
+                attempt: attemptNum,
+                errorCode: mapped.errorCode,
+                durationMs: attemptDuration,
+              });
+
+              if (mapped.errorCode === "OFFLINE") throw fetchErr;
+              if (mapped.errorCode === "TIMEOUT") {
+                sharedState.cooledKeyIndices.add(activeKey.keyIndex);
+                onKeyCooldown?.(activeKey.keyIndex, "TIMEOUT");
+
+                const timedOutSet = sharedState.timedOutKeysByModel.get(model) ?? new Set<number>();
+                timedOutSet.add(activeKey.keyIndex);
+                sharedState.timedOutKeysByModel.set(model, timedOutSet);
+
+                // Only demote a model across scans if single-key or multiple keys timed out on it
+                if (keyPool.length <= 1 || timedOutSet.size >= Math.min(keyPool.length, 2)) {
+                  sharedState.overloadedModels.add(model);
+                  onOverload?.(model);
+                }
+              }
+              sawTransient = true;
+              break;
+            }
+          }
+
+          if (shouldRotateKey) break;
+        }
+
+        if (shouldRotateKey || !sawTransient) break;
+      }
+
+      if (!shouldRotateKey && !sawTransient) break;
+      if (preferSingleSweepOnOverload && !sawKeyAuthOrRateLimit) break;
+    }
+
+    throw new Error(
+      lastTransientError
+        ? `All AI models exhausted — last error: ${lastTransientError}`
+        : "All API models exhausted — please try again",
+    );
+  };
+
+  const initialOrderedModels = [
+    ...models.filter((m) => !sharedState.deadModels.has(m) && !sharedState.overloadedModels.has(m)),
+    ...models.filter((m) => !sharedState.deadModels.has(m) && sharedState.overloadedModels.has(m)),
+  ];
+
+  // When enabled (e.g. direct single-call), hedge after `hedgeAfterMs` onto backup models + second API key
+  if (
+    hedgeAfterMs &&
+    hedgeAfterMs > 0 &&
+    keyPool.length >= 2 &&
+    initialOrderedModels.length >= 2
+  ) {
+    const primaryModel = initialOrderedModels[0];
+    const backupModels = initialOrderedModels.slice(1);
+    const primaryCtrl = new AbortController();
+    const backupCtrl = new AbortController();
+    let backupStarted = false;
+    let backupPromise: Promise<GeminiCallResult> | null = null;
+    let primaryAttemptKeyIndex = keyPool[startKeyOffset % keyPool.length]?.keyIndex;
+    let primaryStalledBeyondHedge = false;
+
+    const hedgeModels = hedgeRetryPrimaryFirst
+      ? [primaryModel, ...backupModels]
+      : [...backupModels, primaryModel];
+
+    const ensureBackupStarted = (viaTimer: boolean): Promise<GeminiCallResult> => {
+      if (!backupPromise) {
+        backupStarted = true;
+        if (viaTimer) {
+          primaryStalledBeyondHedge = true;
+          onStage?.("Analyzing screenshots…");
+          onEvent?.("hedge_started", {
+            afterMs: hedgeAfterMs,
+            primaryModel,
+            backupModel: hedgeModels[0],
+            backupKeyIndex: keyPool[(startKeyOffset + 1) % keyPool.length]?.keyIndex,
+          });
+        }
+        backupPromise = executeModelList({
+          laneModels: hedgeModels,
+          keyOffset: (startKeyOffset + 1) % keyPool.length,
+          laneSignal: backupCtrl.signal,
+          fallbackTimeoutCapMs: timeoutMs <= 45_000 ? 22_000 : timeoutMs <= 90_000 ? 35_000 : 50_000,
+          maxLaneKeyRounds: maxKeyRounds,
+          allowMultiPass: true,
+          markFallbackUi: true,
+        });
+      }
+      return backupPromise;
+    };
+
+    let hedgeTimerId: number | undefined;
+    try {
+      return await new Promise<GeminiCallResult>((resolve, reject) => {
+        let primaryDone = false;
+        let primaryErr: unknown = null;
+        let backupDone = false;
+
+        const isFatalStop = (err: unknown) =>
+          err instanceof Error && /OFFLINE|SAFETY_BLOCKED/i.test(err.message);
+
+        const finishWin = (res: GeminiCallResult, winner: "primary" | "backup") => {
+          if (globalWon) return;
+          globalWon = true;
+          if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
+          if (winner === "primary") {
+            backupCtrl.abort();
+          } else {
+            primaryCtrl.abort();
+            if (
+              primaryStalledBeyondHedge &&
+              res.usedModel === primaryModel &&
+              primaryAttemptKeyIndex !== undefined &&
+              primaryAttemptKeyIndex !== res.usedKey.keyIndex
+            ) {
+              sharedState.cooledKeyIndices.add(primaryAttemptKeyIndex);
+              onKeyCooldown?.(primaryAttemptKeyIndex, "HEDGE_STALL");
+            }
+          }
+          onKeyUsed?.(res.usedKey.keyIndex);
+          resolve(res);
+        };
+
+        const primaryPromise = executeModelList({
+          laneModels: [primaryModel],
+          keyOffset: startKeyOffset,
+          laneSignal: primaryCtrl.signal,
+          fallbackTimeoutCapMs: Math.min(timeoutMs, 50_000),
+          maxLaneKeyRounds: 1,
+          allowMultiPass: false,
+          markFallbackUi: false,
+          onKeyTried: (ki) => {
+            primaryAttemptKeyIndex = ki;
+          },
+        });
+
+        const attachBackupHandlers = (p: Promise<GeminiCallResult>) => {
+          p.then(
+            (res) => finishWin(res, "backup"),
+            (err) => {
+              backupDone = true;
+              if (globalWon) return;
+              if (isFatalStop(err)) {
+                globalWon = true;
+                primaryCtrl.abort();
+                reject(err);
+                return;
+              }
+              if (primaryDone) reject(err ?? primaryErr);
+            },
+          );
+        };
+
+        hedgeTimerId = window.setTimeout(() => {
+          if (globalWon || primaryDone) return;
+          attachBackupHandlers(ensureBackupStarted(true));
+        }, hedgeAfterMs);
+
+        primaryPromise.then(
+          (res) => finishWin(res, "primary"),
+          (err) => {
+            primaryDone = true;
+            primaryErr = err;
+            if (globalWon) return;
+            if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
+            if (isFatalStop(err)) {
+              globalWon = true;
+              backupCtrl.abort();
+              reject(err);
+              return;
+            }
+            if (!backupStarted) {
+              attachBackupHandlers(ensureBackupStarted(false));
+            } else if (backupDone) {
+              reject(err);
+            }
+          },
+        );
+      });
+    } finally {
+      if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
+    }
   }
 
-  s = s.replace(/,\s*([\]}])/g, '$1');
-
-  try { JSON.parse(s); return s; } catch { /* needs more repair */ }
-
-  const stack: string[] = [];
-  let inString = false;
-  let escape = false;
-
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (escape) { escape = false; continue; }
-    if (ch === '\\' && inString) { escape = true; continue; }
-    if (ch === '"') { inString = !inString; continue; }
-    if (inString) continue;
-    if (ch === '{') stack.push('}');
-    else if (ch === '[') stack.push(']');
-    else if (ch === '}' || ch === ']') stack.pop();
-  }
-
-  if (inString) s += '"';
-  s = s.replace(/,\s*$/, '');
-  s = s.replace(/:\s*$/, ': null');
-  s = s.replace(/,\s*([\]}])/g, '$1');
-
-  while (stack.length > 0) {
-    const closer = stack.pop()!;
-    s = s.replace(/,\s*$/, '');
-    s += closer;
-  }
-
-  return s;
+  const soleCtrl = new AbortController();
+  const soleRes = await executeModelList({
+    laneModels: models,
+    keyOffset: startKeyOffset,
+    laneSignal: soleCtrl.signal,
+    fallbackTimeoutCapMs: timeoutMs <= 45_000 ? 22_000 : timeoutMs <= 90_000 ? 35_000 : 50_000,
+    maxLaneKeyRounds: maxKeyRounds,
+    allowMultiPass: true,
+    markFallbackUi: false,
+  });
+  onKeyUsed?.(soleRes.usedKey.keyIndex);
+  return soleRes;
 }
 
 interface Props {
@@ -155,16 +945,79 @@ export default function CalculateScreen({
 
   // OCR upload state
   const [calcTab, setCalcTab] = useState<"manual" | "auto">("manual");
-  const [showUpload, setShowUpload] = useState(false);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploadPreviews, setUploadPreviews] = useState<string[]>([]);
   const [previewModalIndex, setPreviewModalIndex] = useState<number | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processStage, setProcessStage] = useState("");
-  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [lastScanMeta, setLastScanMeta] = useState<LastScanMeta | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem(`scrimcalc-last-scan:${tournament.id}`);
+      return raw ? (JSON.parse(raw) as LastScanMeta) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [ocrError, setOcrError] = useState<OcrUiError | null>(null);
   const [showAddMatches, setShowAddMatches] = useState(false);
+  const [devCopied, setDevCopied] = useState(false);
+  const devLatestRunRef = useRef<DevOcrRunRecord | null>(null);
+  const recentOverloadedRef = useRef<Map<string, number>>(new Map());
+  const keyRotationRef = useRef<PersistedKeyRotationState>({ cooldowns: {} });
+  const ocrConfigCacheRef = useRef<{
+    fetchedAt: number;
+    config?: OcrConfigResponse;
+    promise?: Promise<OcrConfigResponse>;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+
+  // Cache /api/ocr/config?pool=1 for 3 minutes so queueing files pre-warms Submit (configMs -> 0ms)
+  const getOcrConfig = useCallback(async (): Promise<OcrConfigResponse> => {
+    const cached = ocrConfigCacheRef.current;
+    const now = Date.now();
+    if (cached?.config && now - cached.fetchedAt < 3 * 60_000) {
+      return cached.config;
+    }
+    if (cached?.promise) {
+      return cached.promise;
+    }
+    const fetchPromise = (async () => {
+      const configRes = await authFetch("/api/ocr/config?pool=1");
+      if (!configRes.ok) {
+        const body = await configRes.json().catch(() => ({}));
+        throw new Error(`${configRes.status} ${body.error || "Failed to get OCR config"}`);
+      }
+      const parsedConfig = (await configRes.json()) as OcrConfigResponse;
+      ocrConfigCacheRef.current = { fetchedAt: Date.now(), config: parsedConfig };
+      return parsedConfig;
+    })();
+    ocrConfigCacheRef.current = { fetchedAt: now, promise: fetchPromise };
+    try {
+      return await fetchPromise;
+    } catch (err) {
+      if (ocrConfigCacheRef.current?.promise === fetchPromise) {
+        ocrConfigCacheRef.current = null;
+      }
+      throw err;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (uploadFiles.length === 0) return;
+    void getOcrConfig().catch(() => {});
+  }, [uploadFiles.length, getOcrConfig]);
+
+  useEffect(() => {
+    if (!isProcessing) return;
+    setElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isProcessing]);
 
   // ── Screen Wake Lock + beforeunload guard while processing ──
   const releaseWakeLock = useCallback(async () => {
@@ -224,27 +1077,19 @@ export default function CalculateScreen({
   });
 
   // ── OCR upload handlers ──
-  const MAX_SCREENSHOTS = 40;
-
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isProcessing) return;
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    let newFiles = [...uploadFiles, ...files];
-    if (newFiles.length > MAX_SCREENSHOTS) {
-      toast.error(`Max ${MAX_SCREENSHOTS} screenshots allowed`);
-      newFiles = newFiles.slice(0, MAX_SCREENSHOTS);
-    }
-    setUploadFiles(newFiles);
-    const newPreviews = [...uploadPreviews];
-    files.slice(0, MAX_SCREENSHOTS - uploadFiles.length).forEach((f) => {
-      newPreviews.push(URL.createObjectURL(f));
-    });
-    setUploadPreviews(newPreviews.slice(0, MAX_SCREENSHOTS));
+    setUploadFiles((prev) => [...prev, ...files]);
+    const addedPreviews = files.map((f) => URL.createObjectURL(f));
+    setUploadPreviews((prev) => [...prev, ...addedPreviews]);
     setOcrError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   const removeFile = (idx: number) => {
+    if (isProcessing) return;
     URL.revokeObjectURL(uploadPreviews[idx]);
     setUploadFiles((prev) => prev.filter((_, i) => i !== idx));
     setUploadPreviews((prev) => {
@@ -275,22 +1120,167 @@ export default function CalculateScreen({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [previewModalIndex, uploadPreviews.length]);
 
-  // Prepare image: resize to 1920px max width for fast upload + accurate OCR
-  const prepareImage = async (file: File): Promise<Blob> => {
-    return new Promise((resolve) => {
+  // Encode a screenshot to JPEG with optional compact-JPEG passthrough so full & thumbnail prep share one path
+  const encodeImageVariant = async (
+    file: File,
+    opts: { maxSide: number; quality: number; skipCompactJpeg: boolean },
+  ): Promise<{ blob: Blob; width: number; height: number }> => {
+    return new Promise((resolve, reject) => {
+      const objectUrl = URL.createObjectURL(file);
       const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const scale = Math.min(1, 1920 / img.width);
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext("2d")!;
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob((blob) => resolve(blob!), "image/jpeg", 0.9);
+      img.onload = async () => {
+        try {
+          const longestSide = Math.max(img.width, img.height);
+          if (
+            opts.skipCompactJpeg &&
+            file.type === "image/jpeg" &&
+            longestSide <= 1920 &&
+            file.size <= 160 * 1024
+          ) {
+            URL.revokeObjectURL(objectUrl);
+            resolve({ blob: file, width: img.width, height: img.height });
+            return;
+          }
+
+          const canvas = document.createElement("canvas");
+          const scale = Math.min(1, opts.maxSide / longestSide);
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error(`CANVAS_CONTEXT_FAILED: ${file.name}`));
+            return;
+          }
+          // High-quality interpolation preserves thin digits (0/1/8) and symbols when downscaling
+          ctx.imageSmoothingEnabled = scale < 1;
+          if (scale < 1) ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(
+            (b) => {
+              URL.revokeObjectURL(objectUrl);
+              if (!b) {
+                reject(new Error(`IMAGE_ENCODE_FAILED: ${file.name}`));
+                return;
+              }
+              const keepCompressedOriginal =
+                opts.skipCompactJpeg &&
+                file.type === "image/jpeg" &&
+                longestSide <= opts.maxSide &&
+                b.size >= file.size;
+              resolve(
+                keepCompressedOriginal
+                  ? { blob: file, width: img.width, height: img.height }
+                  : { blob: b, width: canvas.width, height: canvas.height },
+              );
+            },
+            "image/jpeg",
+            opts.quality,
+          );
+        } catch (err) {
+          URL.revokeObjectURL(objectUrl);
+          reject(err);
+        }
       };
-      img.src = URL.createObjectURL(file);
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error(`IMAGE_LOAD_FAILED: ${file.name} (${file.type || "unknown"})`));
+      };
+      img.src = objectUrl;
     });
+  };
+
+  const prepareFullPart = async (file: File): Promise<PreparedPart> => {
+    const origKB = Math.round(file.size / 1024);
+    const { blob, width, height } = await encodeImageVariant(file, {
+      maxSide: 1600,
+      quality: 0.85,
+      skipCompactJpeg: true,
+    });
+    const base64 = uint8ToBase64(new Uint8Array(await blob.arrayBuffer()));
+    return {
+      fullPart: { inline_data: { mime_type: blob.type || "image/jpeg", data: base64 } },
+      meta: {
+        name: file.name,
+        type: file.type || "unknown",
+        origKB,
+        prepKB: Math.round(blob.size / 1024),
+        dims: `${width}x${height}`,
+      },
+      byteSize: base64.length,
+    };
+  };
+
+  const prepareThumbPart = async (file: File): Promise<GeminiInlinePart> => {
+    // 768px stays in Gemini's single-tile (~258 token) bucket while keeping sharp match/team labels
+    const { blob } = await encodeImageVariant(file, {
+      maxSide: 768,
+      quality: 0.78,
+      skipCompactJpeg: false,
+    });
+    const base64 = uint8ToBase64(new Uint8Array(await blob.arrayBuffer()));
+    return { inline_data: { mime_type: blob.type || "image/jpeg", data: base64 } };
+  };
+
+  const handleCopyDevData = async () => {
+    if (!IS_DEV) return;
+    const activeTeams = tournament.teams.filter((t) => !t.out);
+    const sessionRuns = loadDevRuns();
+    const latestRun = devLatestRunRef.current ?? sessionRuns[0] ?? null;
+
+    const bundle = {
+      capturedAt: new Date().toISOString(),
+      environment: {
+        nodeEnv: process.env.NODE_ENV,
+        url: typeof window !== "undefined" ? window.location.href : undefined,
+        userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
+        online: typeof navigator !== "undefined" ? navigator.onLine : undefined,
+        viewport:
+          typeof window !== "undefined"
+            ? { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio }
+            : undefined,
+      },
+      tournament: {
+        id: tournament.id,
+        name: tournament.name,
+        splitEnabled: Boolean(tournament.splitEnabled),
+        groupCount: tournament.groupCount ?? null,
+        totalTeams: tournament.teams.length,
+        activeTeamsCount: activeTeams.length,
+        activeTeams: activeTeams.map((t) => ({
+          id: t.id,
+          name: t.name,
+          group: t.group ?? null,
+          playersCount: t.players?.length ?? 0,
+        })),
+        existingMatchesDetected: matchesDetected,
+        existingGroupsCount: groups.length,
+        existingAssignmentsCount: Object.keys(assignments).length,
+      },
+      uiState: {
+        calcTab,
+        showAddMatches,
+        isProcessing,
+        processStage,
+        ocrError,
+        queuedFiles: uploadFiles.map((f) => ({
+          name: f.name,
+          type: f.type || "unknown",
+          sizeKB: Math.round(f.size / 1024),
+        })),
+      },
+      latestRun,
+      sessionRuns,
+    };
+
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2));
+      setDevCopied(true);
+      toast.success("All dev OCR data copied");
+      setTimeout(() => setDevCopied(false), 2000);
+    } catch {
+      toast.error("Clipboard write failed");
+    }
   };
 
   const handleOcrSubmit = async () => {
@@ -298,131 +1288,984 @@ export default function CalculateScreen({
       toast.error("Add at least one screenshot");
       return;
     }
+
+    const orderedFiles = sortFilesNaturally(uploadFiles);
+    const runId = createOcrRunId();
+    const startTime = Date.now();
+    const activeTeams = tournament.teams.filter((t) => !t.out);
+    const attempts: OcrAttemptLog[] = [];
+    const fileMetas: OcrImageMeta[] = orderedFiles.map((f) => ({
+      name: f.name,
+      type: f.type || "unknown",
+      origKB: Math.round(f.size / 1024),
+      prepKB: 0,
+      dims: "pending",
+    }));
+
+    const devRun: DevOcrRunRecord | null = IS_DEV
+      ? {
+          runId,
+          startedAt: new Date(startTime).toISOString(),
+          status: "running",
+          stageReached: "config",
+          tournamentId: tournament.id,
+          tournamentName: tournament.name,
+          teamCount: activeTeams.length,
+          attempts,
+          timeline: [{ tMs: 0, event: "start", detail: { fileCount: orderedFiles.length } }],
+        }
+      : null;
+
+    const recordDevEvent = (event: string, detail?: unknown) => {
+      if (!devRun) return;
+      devRun.timeline.push({ tMs: Date.now() - startTime, event, detail });
+      devLatestRunRef.current = devRun;
+      persistDevRun(devRun);
+    };
+    if (devRun) {
+      devLatestRunRef.current = devRun;
+      persistDevRun(devRun);
+    }
+
+    let stage: OcrStage = "config";
+    let configMs: number | undefined;
+    let prepMs = 0;
+    let geminiMs: number | undefined;
+    let parseMs: number | undefined;
+    let totalOrigKB = fileMetas.reduce((sum, m) => sum + m.origKB, 0);
+    let totalPrepKB = 0;
+    let payloadKB = 0;
+    let totalPayloadBytes = 0;
+    let usedModel = "unknown";
+    let activeKeyIndex: number | undefined;
+    let activeKeyHint: string | undefined;
+    let totalKeys: number | undefined;
+    let firstModelName: string | undefined;
+
     setIsProcessing(true);
-    setProcessStage("Connecting…");
+    setProcessStage("Analyzing screenshots…");
     setOcrError(null);
 
-    const startTime = Date.now();
-
-    try {
-      // 1. Get API key from server (only returned to authenticated users)
-      const configRes = await fetch("/api/ocr/config");
-      if (!configRes.ok) {
-        const body = await configRes.json().catch(() => ({}));
-        throw new Error(body.error || "Failed to get OCR config");
-      }
-      const { key, models } = await configRes.json() as { key: string; models: string[] };
-
-      // 2. Build the prompt
-      const activeTeams = tournament.teams.filter((t) => !t.out);
-      const prompt = buildDirectPrompt(activeTeams);
-
-      // 3. Convert images to base64
-      setProcessStage(`Preparing ${uploadFiles.length} image${uploadFiles.length > 1 ? "s" : ""}…`);
-      const imageParts = await Promise.all(
-        uploadFiles.map(async (file) => {
-          const prepared = await prepareImage(file);
-          const arrayBuffer = await prepared.arrayBuffer();
-          const base64 = btoa(
-            new Uint8Array(arrayBuffer).reduce((data, byte) => data + String.fromCharCode(byte), "")
-          );
-          return { inline_data: { mime_type: "image/jpeg", data: base64 } };
-        })
-      );
-
-      const requestBody = JSON.stringify({
-        contents: [{ parts: [{ text: prompt }, ...imageParts] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 65536 },
+    if (IS_DEV) {
+      console.info(`[AutoScan][${runId}] start`, {
+        tournamentId: tournament.id,
+        tournamentName: tournament.name,
+        teamCount: activeTeams.length,
+        fileCount: orderedFiles.length,
+        files: orderedFiles.map((f) => ({ name: f.name, type: f.type, sizeKB: Math.round(f.size / 1024) })),
       });
+    }
 
-      // 4. Call Gemini directly from browser (uses user's residential IP, not Vercel's)
-      setProcessStage("Uploading to AI…");
-      let geminiResult: Record<string, unknown> | null = null;
-      let usedModel = models[0];
+    capturePostHogEvent("ocr_scan_started", {
+      runId,
+      tournamentId: tournament.id,
+      teamCount: activeTeams.length,
+      imageCount: uploadFiles.length,
+    });
 
-      for (const model of models) {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          if (attempt > 0) await new Promise(r => setTimeout(r, 2000 * attempt));
-
-          try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
-            const res = await fetch(url, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: requestBody,
-            });
-
-            if (res.ok) {
-              setProcessStage("Reading scoreboards…");
-              geminiResult = await res.json();
-              usedModel = model;
-              break;
-            }
-
-            if (res.status === 503 || res.status === 429) continue; // retry
-            if (res.status === 404) break; // model deprecated, try next
-            if (res.status === 400 || res.status === 401 || res.status === 403) break; // bad key, try next model
-
-            const errBody = await res.text();
-            throw new Error(`API error ${res.status} — ${errBody.slice(0, 200)}`);
-          } catch (fetchErr) {
-            if (attempt === 2) throw fetchErr;
-          }
-        }
-        if (geminiResult) break;
-      }
-
-      if (!geminiResult) {
-        throw new Error("All API models exhausted — please try again");
-      }
-
-      // 5. Parse response
-      setProcessStage("Extracting match data…");
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const textContent = (geminiResult as any)?.candidates?.[0]?.content?.parts?.[0]?.text;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const usageMetadata = (geminiResult as any)?.usageMetadata;
-      const inputTokens = usageMetadata?.promptTokenCount ?? 0;
-      const outputTokens = usageMetadata?.candidatesTokenCount ?? 0;
-
-      if (!textContent) throw new Error("No response text from Gemini");
-
-      const jsonStr = extractJsonFromText(textContent);
-      let parsed;
-      try {
-        parsed = JSON.parse(jsonStr);
-      } catch {
-        const repaired = repairTruncatedJson(jsonStr);
-        parsed = JSON.parse(repaired);
-      }
-
-      const durationMs = Date.now() - startTime;
-
-      // 6. Log usage (fire-and-forget)
-      fetch("/api/ocr/log", {
+    const sendLog = (payload: Record<string, unknown>) => {
+      const json = JSON.stringify(payload);
+      authFetch("/api/ocr/log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: usedModel, imageCount: uploadFiles.length, inputTokens, outputTokens, durationMs, status: "success" }),
-      }).catch(() => {});
+        body: json,
+        keepalive: json.length < 60_000,
+      })
+        .then(async (res) => {
+          if (!devRun) return;
+          const respBody = await res.json().catch(() => null);
+          devRun.logApiStatus = { ok: res.ok, httpStatus: res.status, response: respBody };
+          devLatestRunRef.current = devRun;
+          persistDevRun(devRun);
+        })
+        .catch((logErr) => {
+          console.warn(`[AutoScan][${runId}] failed to post /api/ocr/log`, logErr);
+          if (devRun) {
+            devRun.logApiStatus = { ok: false, httpStatus: 0, response: String(logErr) };
+            devLatestRunRef.current = devRun;
+            persistDevRun(devRun);
+          }
+        });
+    };
 
-      // 7. Apply result
-      setProcessStage("Done ✓");
+    try {
+      const totalFiles = orderedFiles.length;
+      const shouldUseTwoStage = totalFiles >= 9 && totalFiles <= 120;
+      const directPrompt = generateDirectPrompt(activeTeams);
+      if (devRun) devRun.promptChars = directPrompt.length;
+
+      const PREP_CONCURRENCY = 6;
+      const MAX_INLINE_BYTES = 12 * 1024 * 1024;
+
+      const runConcurrentRange = async (
+        count: number,
+        concurrency: number,
+        fn: (idx: number) => Promise<void>,
+      ) => {
+        let cursor = 0;
+        const worker = async () => {
+          while (true) {
+            const idx = cursor++;
+            if (idx >= count) break;
+            await fn(idx);
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(concurrency, count) }, () => worker()),
+        );
+      };
+
+      const recordFullPrepared = (idx: number, prepared: PreparedPart) => {
+        const prevPrep = fileMetas[idx]?.prepKB ?? 0;
+        fileMetas[idx] = prepared.meta;
+        totalPrepKB += prepared.meta.prepKB - prevPrep;
+        totalPayloadBytes += prepared.byteSize;
+        payloadKB = Math.round(totalPayloadBytes / 1024);
+      };
+
+      // 1. Fetch API key pool concurrently with upfront image encoding (hits pre-warmed cache when fresh)
+      const configTask = (async () => {
+        const configStart = Date.now();
+        const cfg = await getOcrConfig();
+        configMs = Date.now() - configStart;
+        return cfg;
+      })();
+
+      const initialPrepTask = (async (): Promise<{
+        upfrontFullItems: Array<PreparedPart | null> | null;
+        thumbParts: GeminiInlinePart[] | null;
+      }> => {
+        if (totalFiles <= 8) {
+          const prepStart = Date.now();
+          const fullList: Array<PreparedPart | null> = new Array(totalFiles).fill(null);
+          await runConcurrentRange(totalFiles, PREP_CONCURRENCY, async (idx) => {
+            const item = await prepareFullPart(orderedFiles[idx]);
+            fullList[idx] = item;
+            recordFullPrepared(idx, item);
+          });
+          prepMs += Date.now() - prepStart;
+          return { upfrontFullItems: fullList, thumbParts: null };
+        }
+        if (shouldUseTwoStage) {
+          const prepStart = Date.now();
+          const thumbs: GeminiInlinePart[] = new Array(totalFiles);
+          await runConcurrentRange(totalFiles, PREP_CONCURRENCY, async (idx) => {
+            thumbs[idx] = await prepareThumbPart(orderedFiles[idx]);
+          });
+          prepMs += Date.now() - prepStart;
+          return { upfrontFullItems: null, thumbParts: thumbs };
+        }
+        return { upfrontFullItems: null, thumbParts: null };
+      })();
+
+      const [currentConfig, initialPrepResult] = await Promise.all([configTask, initialPrepTask]);
+      let { upfrontFullItems, thumbParts } = initialPrepResult;
+      const rawKeyPool: OcrKeyEntry[] =
+        currentConfig.keys && currentConfig.keys.length > 0
+          ? currentConfig.keys
+          : [
+              {
+                key: currentConfig.key,
+                keyIndex: currentConfig.keyIndex ?? 1,
+                rawKeyIndex: currentConfig.rawKeyIndex ?? 0,
+                keyHint: currentConfig.keyHint ?? "unknown",
+              },
+            ];
+
+      const configNowMs = Date.now();
+      keyRotationRef.current = mergeKeyRotationStates(
+        keyRotationRef.current,
+        loadKeyRotationState(configNowMs),
+        configNowMs,
+      );
+      saveKeyRotationState(keyRotationRef.current);
+
+      const keyPlan = planOcrKeyOrder(
+        rawKeyPool,
+        currentConfig.rawKeyIndex,
+        keyRotationRef.current,
+        configNowMs,
+      );
+      const keyPool = keyPlan.orderedKeys;
+      const initialKeyOffset = 0;
+      activeKeyIndex = keyPool[0].keyIndex;
+      activeKeyHint = keyPool[0].keyHint;
+      totalKeys = currentConfig.totalKeys ?? keyPool.length;
+      firstModelName = currentConfig.models[0];
+
+      if (devRun) {
+        devRun.config = {
+          keyIndex: activeKeyIndex,
+          keyHint: activeKeyHint,
+          totalKeys,
+          selectionReason: keyPlan.selectionReason,
+          cooledKeys: keyPlan.cooledKeyIndices,
+          models: currentConfig.models,
+        };
+        recordDevEvent("config_loaded", {
+          configMs,
+          keyIndex: activeKeyIndex,
+          keyHint: activeKeyHint,
+          poolSize: keyPool.length,
+          selectionReason: keyPlan.selectionReason,
+          cooledKeys: keyPlan.cooledKeyIndices,
+        });
+      }
+
+      if (IS_DEV) {
+        console.info(`[AutoScan][${runId}] config loaded`, {
+          configMs,
+          keyIndex: activeKeyIndex,
+          keyHint: activeKeyHint,
+          totalKeys,
+          poolSize: keyPool.length,
+          selectionReason: keyPlan.selectionReason,
+          cooledKeys: keyPlan.cooledKeyIndices,
+          models: currentConfig.models,
+        });
+      }
+
+      // 2. Plan execution strategy based on screenshot count:
+      //    - <= 8: likely 1 match — upfront full images sent in 1 fast call
+      //    - 9..120: multi-match — group single-tile thumbnails first, then scan each match in parallel
+      //    - > 120: skip grouping, lazily encode & run 18-image chunks across parallel workers
+      stage = "prepare";
+      if (devRun) devRun.stageReached = stage;
+
+      if (devRun) {
+        devRun.images = {
+          count: totalFiles,
+          totalOrigKB,
+          totalPrepKB,
+          payloadKB,
+          files: fileMetas.slice(0, 100),
+        };
+        recordDevEvent("images_prepared", {
+          prepMs,
+          totalOrigKB,
+          totalPrepKB,
+          payloadKB,
+          shouldUseTwoStage,
+          lazyMode: totalFiles > 8,
+        });
+      }
+
+      if (IS_DEV) {
+        console.info(`[AutoScan][${runId}] prep phase`, {
+          totalFiles,
+          prepMs,
+          totalOrigKB,
+          totalPrepKB,
+          payloadKB,
+          shouldUseTwoStage,
+          lazyMode: totalFiles > 8,
+        });
+      }
+
+      // Merge any persisted overload cooldowns across reloads
+      const nowMs = Date.now();
+      const persistedOverloads = loadPersistedOverloads();
+      for (const [m, ts] of persistedOverloads.entries()) {
+        const existingTs = recentOverloadedRef.current.get(m) ?? 0;
+        if (ts > existingTs) recentOverloadedRef.current.set(m, ts);
+      }
+      const activeOverloaded = new Set<string>();
+      for (const [m, ts] of recentOverloadedRef.current.entries()) {
+        if (nowMs - ts < OVERLOAD_COOLDOWN_MS) activeOverloaded.add(m);
+        else recentOverloadedRef.current.delete(m);
+      }
+      savePersistedOverloads(recentOverloadedRef.current);
+
+      const sharedState: SharedModelState = {
+        deadModels: new Set<string>(),
+        overloadedModels: activeOverloaded,
+        noMinimalModels: new Set<string>(),
+        downToLowModels: new Set<string>(),
+        plainOnlyModels: new Set<string>(),
+        noJsonMimeModels: new Set<string>(),
+        cooledKeyIndices: new Set<number>(keyPlan.cooledKeyIndices),
+        timedOutKeysByModel: new Map<string, Set<number>>(),
+        overloadedKeysByModel: new Map<string, Set<number>>(),
+      };
+
+      const markModelOverload = (model: string) => {
+        recentOverloadedRef.current.set(model, Date.now());
+        savePersistedOverloads(recentOverloadedRef.current);
+      };
+
+      const clearModelOverload = (model: string) => {
+        if (recentOverloadedRef.current.delete(model)) {
+          savePersistedOverloads(recentOverloadedRef.current);
+        }
+      };
+
+      const markKeyUsed = (keyIndex: number) => {
+        const now = Date.now();
+        keyRotationRef.current = mergeKeyRotationStates(
+          keyRotationRef.current,
+          loadKeyRotationState(now),
+          now,
+        );
+        keyRotationRef.current = recordKeySuccessState(keyRotationRef.current, keyIndex, now);
+        saveKeyRotationState(keyRotationRef.current);
+        sharedState.cooledKeyIndices.delete(keyIndex);
+      };
+
+      const markKeyCooldown = (keyIndex: number, reason: string) => {
+        const now = Date.now();
+        keyRotationRef.current = mergeKeyRotationStates(
+          keyRotationRef.current,
+          loadKeyRotationState(now),
+          now,
+        );
+        keyRotationRef.current = recordKeyCooldownState(keyRotationRef.current, keyIndex, now);
+        saveKeyRotationState(keyRotationRef.current);
+        sharedState.cooledKeyIndices.add(keyIndex);
+        if (reason === "INVALID_API_KEY" || reason === "PERMISSION_DENIED") {
+          ocrConfigCacheRef.current = null;
+        }
+        recordDevEvent("key_cooldown", { keyIndex, reason });
+      };
+
+      // Shared full-image loader so <=36 files can pre-encode silently while Stage 1 grouping runs
+      const fullPartPromises: Array<Promise<PreparedPart> | null> = new Array(totalFiles).fill(null);
+      const getFullPart = (idx: number): Promise<PreparedPart> => {
+        const existing = upfrontFullItems ? upfrontFullItems[idx] : null;
+        if (existing && upfrontFullItems) {
+          upfrontFullItems[idx] = null;
+          return Promise.resolve(existing);
+        }
+        let p = fullPartPromises[idx];
+        if (!p) {
+          p = prepareFullPart(orderedFiles[idx]).then((prepared) => {
+            recordFullPrepared(idx, prepared);
+            return prepared;
+          });
+          // Suppress idle unhandled rejections if background pre-encoding fails before Stage 2 awaits
+          p.catch(() => {});
+          fullPartPromises[idx] = p;
+        }
+        return p;
+      };
+
+      // 3. Execute Gemini OCR
+      stage = "gemini";
+      if (devRun) devRun.stageReached = stage;
+      const geminiStart = Date.now();
+
+      let parsed: RawGeminiOutput | null = null;
+      let inputTokens = 0;
+      let outputTokens = 0;
+      let thoughtsTokens = 0;
+      let jsonRepaired = false;
+      let lastFinishReason: string | undefined;
+      let lastBlockReason: string | undefined;
+      let lastUsageMeta: unknown;
+      let lastRawText = "";
+
+      let matchGroups: number[][] | null = null;
+
+      if (shouldUseTwoStage && thumbParts) {
+        setProcessStage("Analyzing screenshots…");
+        const groupingParts: GeminiContentPart[] = [
+          { text: generateMatchGroupingPrompt(totalFiles) },
+        ];
+        thumbParts.forEach((thumb, idx) => {
+          groupingParts.push({ text: `Image ${idx}:` });
+          groupingParts.push(thumb);
+        });
+        // Release thumbnail array right after constructing request parts
+        thumbParts = null;
+
+        // Pre-encode Stage 2 full images in parallel with Stage 1 grouping so Stage 2 starts with ~0ms prep wait
+        if (totalFiles <= 36) {
+          void runConcurrentRange(totalFiles, 4, async (idx) => {
+            await getFullPart(idx).catch(() => {});
+          });
+        }
+
+        try {
+          const grpRes = await callGeminiWithFailover({
+            runId,
+            label: "grouping",
+            parts: groupingParts,
+            thinkingLevel: (m) => resolveOcrThinkingLevel(m, "grouping"),
+            maxOutputTokens: totalFiles > 40 ? 4096 : 2048,
+            timeoutMs: totalFiles > 50 ? 45_000 : 30_000,
+            hedgeAfterMs: 8_000,
+            hedgeRetryPrimaryFirst: true,
+            models: currentConfig.models,
+            keyPool,
+            startKeyOffset: initialKeyOffset,
+            sharedState,
+            attempts,
+            onStage: setProcessStage,
+            onEvent: recordDevEvent,
+            onOverload: markModelOverload,
+            onModelRecovered: clearModelOverload,
+            onKeyUsed: markKeyUsed,
+            onKeyCooldown: markKeyCooldown,
+          });
+          inputTokens += grpRes.inputTokens;
+          outputTokens += grpRes.outputTokens;
+          thoughtsTokens += grpRes.thoughtsTokens;
+          const grpParsed = parseGeminiJson<{ matches?: unknown }>(grpRes.textContent);
+          matchGroups = validateMatchGroups(grpParsed.parsed?.matches, totalFiles);
+          recordDevEvent("grouping_result", {
+            valid: Boolean(matchGroups),
+            matchCount: matchGroups?.length ?? 0,
+            groups: matchGroups,
+          });
+        } catch (grpErr) {
+          recordDevEvent("grouping_fallback", {
+            reason: grpErr instanceof Error ? grpErr.message : String(grpErr),
+          });
+          matchGroups = null;
+        }
+      }
+
+      // Build work units: Stage 1 per-match groups (25..120), direct chunks (>120 or fallback), or 1-call (<=24)
+      interface OcrWorkUnit {
+        label: string;
+        indices: number[];
+        promptMode: "single-match" | "multi-match";
+      }
+
+      const workUnits: OcrWorkUnit[] = [];
+      let isChunkedFallback = false;
+
+      if (matchGroups && matchGroups.length >= 1) {
+        matchGroups.forEach((groupIndices, mIdx) => {
+          const subChunks = buildImageChunks(new Array(groupIndices.length).fill(1), 16, 16);
+          if (subChunks.length === 1 && groupIndices.length <= 14) {
+            workUnits.push({
+              label: `M${mIdx + 1}`,
+              indices: groupIndices,
+              promptMode: "single-match",
+            });
+          } else {
+            subChunks.forEach((localIndices, sIdx) => {
+              workUnits.push({
+                label: subChunks.length > 1 ? `M${mIdx + 1}.${sIdx + 1}` : `M${mIdx + 1}`,
+                indices: localIndices.map((k) => groupIndices[k]),
+                promptMode: "multi-match",
+              });
+            });
+          }
+        });
+      } else if (totalFiles > 24 || (upfrontFullItems && totalPayloadBytes > MAX_INLINE_BYTES)) {
+        isChunkedFallback = true;
+        const sizeList = upfrontFullItems
+          ? upfrontFullItems.map((p) => p?.byteSize ?? 0)
+          : new Array(totalFiles).fill(1);
+        const chunks = buildImageChunks(sizeList, 18, upfrontFullItems ? MAX_INLINE_BYTES : 18);
+        chunks.forEach((chunkIndices, cIdx) => {
+          workUnits.push({
+            label: `B${cIdx + 1}`,
+            indices: chunkIndices,
+            promptMode: "multi-match",
+          });
+        });
+      }
+
+      if (workUnits.length > 0) {
+        const unitLabel = isChunkedFallback ? "batches" : "matches";
+        setProcessStage(
+          workUnits.length > 1
+            ? `Extracting ${workUnits.length} ${unitLabel}…`
+            : "Extracting scores…",
+        );
+        const unitOutputs: RawGeminiOutput[][] = Array.from({ length: workUnits.length }, () => []);
+        const concurrency = Math.min(workUnits.length, keyPool.length >= 2 ? 4 : 2);
+        let cursor = 0;
+        let completedUnits = 0;
+
+        const runWorker = async () => {
+          while (true) {
+            const idx = cursor++;
+            if (idx >= workUnits.length) break;
+
+            // Slight stagger when multiple workers share the same API key at t=0
+            if (idx >= keyPool.length && idx < concurrency) {
+              await new Promise((r) => setTimeout(r, 150 * (idx - keyPool.length + 1)));
+            }
+
+            const unit = workUnits[idx];
+
+            // Reuse background-encoded full images (or lazily encode missing ones) and free references
+            const unitPrepStart = Date.now();
+            const unitParts: PreparedPart[] = await Promise.all(
+              unit.indices.map((imgIdx) => getFullPart(imgIdx)),
+            );
+            unit.indices.forEach((imgIdx) => {
+              fullPartPromises[imgIdx] = null;
+            });
+            if (!upfrontFullItems) {
+              prepMs += Date.now() - unitPrepStart;
+            }
+
+            // Guarantee even an unusually heavy unit never breaches MAX_INLINE_BYTES
+            const subBatches = buildImageChunks(
+              unitParts.map((p) => p.byteSize),
+              unit.indices.length,
+              MAX_INLINE_BYTES,
+            );
+
+            for (let sbIdx = 0; sbIdx < subBatches.length; sbIdx++) {
+              const localIndices = subBatches[sbIdx];
+              const subLabel = subBatches.length > 1 ? `${unit.label}.${sbIdx + 1}` : unit.label;
+              const useSinglePrompt = unit.promptMode === "single-match" && subBatches.length === 1;
+              const promptText = useSinglePrompt
+                ? generateSingleMatchPrompt(activeTeams, localIndices.length)
+                : directPrompt;
+              const matchParts: GeminiContentPart[] = [
+                { text: promptText },
+                ...localIndices.map((k) => unitParts[k].fullPart),
+              ];
+
+              const unitSpread = keyPlan.healthyCount > 0 ? keyPlan.healthyCount : keyPool.length;
+              const res = await callGeminiWithFailover({
+                runId,
+                label: subLabel,
+                parts: matchParts,
+                thinkingLevel: (m) => resolveOcrThinkingLevel(m, "extract"),
+                maxOutputTokens: 65536,
+                timeoutMs: useSinglePrompt ? 35_000 : 75_000,
+                hedgeAfterMs: useSinglePrompt ? 12_500 : undefined,
+                models: currentConfig.models,
+                keyPool,
+                startKeyOffset: (initialKeyOffset + idx) % unitSpread,
+                sharedState,
+                attempts,
+                onEvent: recordDevEvent,
+                onOverload: markModelOverload,
+                onModelRecovered: clearModelOverload,
+                onKeyUsed: markKeyUsed,
+                onKeyCooldown: markKeyCooldown,
+              });
+
+              inputTokens += res.inputTokens;
+              outputTokens += res.outputTokens;
+              thoughtsTokens += res.thoughtsTokens;
+              usedModel = res.usedModel;
+              activeKeyIndex = res.usedKey.keyIndex;
+              activeKeyHint = res.usedKey.keyHint;
+              lastFinishReason = res.finishReason;
+              lastBlockReason = res.blockReason;
+              lastUsageMeta = res.usageMetadata;
+              lastRawText = res.textContent;
+
+              const parsedMatch = parseGeminiJson<RawGeminiOutput>(res.textContent);
+              if (parsedMatch.jsonRepaired) jsonRepaired = true;
+              if (!parsedMatch.parsed || !Array.isArray(parsedMatch.parsed.groups)) {
+                throw new Error(`INVALID_JSON_SCHEMA: ${subLabel} missing 'groups' array`);
+              }
+              unitOutputs[idx].push(parsedMatch.parsed);
+            }
+
+            completedUnits++;
+            if (completedUnits < workUnits.length) {
+              setProcessStage(`Extracted ${completedUnits} of ${workUnits.length} ${unitLabel}…`);
+            } else {
+              setProcessStage("Finalizing scores…");
+            }
+          }
+        };
+
+        await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+        geminiMs = Date.now() - geminiStart;
+
+        stage = "parse";
+        if (devRun) devRun.stageReached = stage;
+        const parseStart = Date.now();
+        setProcessStage("Finalizing scores…");
+        parsed = mergeSingleMatchOcrResults(unitOutputs.flat(), activeTeams);
+        parseMs = Date.now() - parseStart;
+      } else {
+        // Fast single-call path (<= 8 images or Stage 1 grouping fallback), with auto chunk recovery
+        if (!upfrontFullItems) {
+          setProcessStage("Analyzing screenshots…");
+          const fallbackPrepStart = Date.now();
+          const fullList: Array<PreparedPart | null> = new Array(totalFiles).fill(null);
+          await runConcurrentRange(totalFiles, PREP_CONCURRENCY, async (idx) => {
+            fullList[idx] = await getFullPart(idx);
+          });
+          prepMs += Date.now() - fallbackPrepStart;
+          upfrontFullItems = fullList;
+        }
+        const directEntries = (upfrontFullItems ?? []).filter((p): p is PreparedPart => Boolean(p));
+        upfrontFullItems = null;
+        setProcessStage("Analyzing screenshots…");
+
+        try {
+          const directRes = await callGeminiWithFailover({
+            runId,
+            label: "direct",
+            parts: [{ text: directPrompt }, ...directEntries.map((p) => p.fullPart)],
+            thinkingLevel: (m) => resolveOcrThinkingLevel(m, "extract"),
+            maxOutputTokens: 65536,
+            timeoutMs: directEntries.length <= 8 ? 40_000 : 85_000,
+            hedgeAfterMs: directEntries.length <= 8 ? 16_000 : 25_000,
+            preferSingleSweepOnOverload: directEntries.length > 8,
+            models: currentConfig.models,
+            keyPool,
+            startKeyOffset: initialKeyOffset,
+            sharedState,
+            attempts,
+            onStage: setProcessStage,
+            onEvent: recordDevEvent,
+            onOverload: markModelOverload,
+            onModelRecovered: clearModelOverload,
+            onKeyUsed: markKeyUsed,
+            onKeyCooldown: markKeyCooldown,
+          });
+
+          geminiMs = Date.now() - geminiStart;
+          usedModel = directRes.usedModel;
+          activeKeyIndex = directRes.usedKey.keyIndex;
+          activeKeyHint = directRes.usedKey.keyHint;
+          inputTokens += directRes.inputTokens;
+          outputTokens += directRes.outputTokens;
+          thoughtsTokens += directRes.thoughtsTokens;
+          lastFinishReason = directRes.finishReason;
+          lastBlockReason = directRes.blockReason;
+          lastUsageMeta = directRes.usageMetadata;
+          lastRawText = directRes.textContent;
+
+          stage = "parse";
+          if (devRun) devRun.stageReached = stage;
+          const parseStart = Date.now();
+          setProcessStage("Finalizing scores…");
+
+          const directParsed = parseGeminiJson<RawGeminiOutput>(directRes.textContent);
+          jsonRepaired = directParsed.jsonRepaired;
+          if (!directParsed.parsed || !Array.isArray(directParsed.parsed.groups)) {
+            throw new Error("INVALID_JSON_SCHEMA: missing 'groups' array");
+          }
+          parsed = directParsed.parsed;
+          parseMs = Date.now() - parseStart;
+        } catch (directErr) {
+          const directErrMsg = directErr instanceof Error ? directErr.message : String(directErr);
+          const isHardAbort =
+            /OFFLINE|SAFETY_BLOCKED|API key|PERMISSION_DENIED/i.test(directErrMsg) ||
+            directEntries.length <= 8;
+          if (isHardAbort) throw directErr;
+
+          // Automatic smaller-batch fallback so heavy multi-match payloads still succeed when single calls fail
+          const recoveryChunks = buildImageChunks(
+            directEntries.map((p) => p.byteSize),
+            8,
+            MAX_INLINE_BYTES,
+          );
+          recordDevEvent("direct_chunk_recovery", {
+            chunkCount: recoveryChunks.length,
+            reason: directErrMsg.slice(0, 200),
+          });
+          stage = "gemini";
+          if (devRun) devRun.stageReached = stage;
+          setProcessStage("Analyzing screenshots…");
+
+          const recoveryState: SharedModelState = {
+            deadModels: sharedState.deadModels,
+            overloadedModels: new Set<string>(),
+            noMinimalModels: sharedState.noMinimalModels,
+            downToLowModels: sharedState.downToLowModels,
+            plainOnlyModels: sharedState.plainOnlyModels,
+            noJsonMimeModels: sharedState.noJsonMimeModels,
+            cooledKeyIndices: new Set<number>(),
+            timedOutKeysByModel: new Map<string, Set<number>>(),
+            overloadedKeysByModel: new Map<string, Set<number>>(),
+          };
+
+          const chunkOutputs: RawGeminiOutput[] = new Array(recoveryChunks.length);
+          const recConcurrency = Math.min(recoveryChunks.length, Math.max(keyPool.length, 1), 2);
+          let recCursor = 0;
+
+          const runRecoveryWorker = async () => {
+            while (true) {
+              const cIdx = recCursor++;
+              if (cIdx >= recoveryChunks.length) break;
+
+              const chunkIndices = recoveryChunks[cIdx];
+              const chunkParts: GeminiContentPart[] = [
+                { text: directPrompt },
+                ...chunkIndices.map((i) => directEntries[i].fullPart),
+              ];
+              const cRes = await callGeminiWithFailover({
+                runId,
+                label: `R${cIdx + 1}`,
+                parts: chunkParts,
+                thinkingLevel: (m) => resolveOcrThinkingLevel(m, "extract"),
+                maxOutputTokens: 65536,
+                timeoutMs: 45_000,
+                preferSingleSweepOnOverload: true,
+                models: currentConfig.models,
+                keyPool,
+                startKeyOffset: (initialKeyOffset + cIdx) % keyPool.length,
+                sharedState: recoveryState,
+                attempts,
+                onEvent: recordDevEvent,
+                onOverload: markModelOverload,
+                onModelRecovered: clearModelOverload,
+                onKeyUsed: markKeyUsed,
+                onKeyCooldown: markKeyCooldown,
+              });
+
+              inputTokens += cRes.inputTokens;
+              outputTokens += cRes.outputTokens;
+              thoughtsTokens += cRes.thoughtsTokens;
+              usedModel = cRes.usedModel;
+              activeKeyIndex = cRes.usedKey.keyIndex;
+              activeKeyHint = cRes.usedKey.keyHint;
+              lastFinishReason = cRes.finishReason;
+              lastBlockReason = cRes.blockReason;
+              lastUsageMeta = cRes.usageMetadata;
+              lastRawText = cRes.textContent;
+
+              const cParsed = parseGeminiJson<RawGeminiOutput>(cRes.textContent);
+              if (cParsed.jsonRepaired) jsonRepaired = true;
+              if (!cParsed.parsed || !Array.isArray(cParsed.parsed.groups)) {
+                throw new Error(`INVALID_JSON_SCHEMA: R${cIdx + 1} missing 'groups' array`);
+              }
+              chunkOutputs[cIdx] = cParsed.parsed;
+            }
+          };
+
+          await Promise.all(Array.from({ length: recConcurrency }, () => runRecoveryWorker()));
+          geminiMs = Date.now() - geminiStart;
+          stage = "parse";
+          if (devRun) devRun.stageReached = stage;
+          const parseStart = Date.now();
+          setProcessStage("Finalizing scores…");
+          parsed = mergeSingleMatchOcrResults(chunkOutputs, activeTeams);
+          parseMs = Date.now() - parseStart;
+        }
+      }
+
+      if (devRun) {
+        devRun.geminiResponse = {
+          usedModel,
+          finishReason: lastFinishReason,
+          blockReason: lastBlockReason,
+          usageMetadata: lastUsageMeta,
+          thoughtsTokens,
+          rawTextLength: lastRawText.length,
+          rawTextPreview: lastRawText.slice(0, 4000),
+        };
+      }
+
+      stage = "apply";
+      if (devRun) devRun.stageReached = stage;
+
+      const durationMs = Date.now() - startTime;
+      const hadFallback =
+        Boolean(firstModelName && usedModel !== firstModelName) ||
+        attempts.some((a) => !a.httpStatus || a.httpStatus >= 400);
+
+      if (devRun) {
+        devRun.status = "success";
+        devRun.stageReached = "done";
+        devRun.finishedAt = new Date().toISOString();
+        devRun.images = {
+          count: uploadFiles.length,
+          totalOrigKB,
+          totalPrepKB,
+          payloadKB,
+          files: fileMetas.slice(0, 100),
+        };
+        devRun.timings = { totalMs: durationMs, configMs, prepMs, geminiMs, parseMs };
+        devRun.geminiResponse = {
+          ...devRun.geminiResponse,
+          jsonRepaired,
+          hadFallback,
+          parsedGroupsCount: parsed.groups.length,
+          parsedMatchesDetected: parsed.matches_detected ?? 0,
+          parsedGroupNames: parsed.groups.map((g) => g.group || "?").slice(0, 30),
+        };
+        recordDevEvent("success", {
+          usedModel,
+          groupsCount: parsed.groups.length,
+          matchesDetected: parsed.matches_detected ?? 0,
+          jsonRepaired,
+          hadFallback,
+          parallelUnits: workUnits.length || 1,
+          chunkedFallback: isChunkedFallback,
+        });
+      }
+
+      const trace: OcrTrace = {
+        runId,
+        source: "client",
+        stageReached: "done",
+        keyIndex: activeKeyIndex,
+        keyHint: activeKeyHint,
+        totalKeys,
+        tournamentId: tournament.id,
+        tournamentName: tournament.name,
+        teamCount: activeTeams.length,
+        images: {
+          count: uploadFiles.length,
+          totalOrigKB,
+          totalPrepKB,
+          payloadKB,
+          files: fileMetas.slice(0, 100),
+        },
+        timings: { totalMs: durationMs, configMs, prepMs, geminiMs, parseMs },
+        attempts,
+        result: {
+          usedModel,
+          finishReason: lastFinishReason,
+          blockReason: lastBlockReason,
+          jsonRepaired,
+          hadFallback,
+          groupsCount: parsed.groups.length,
+          matchesDetected: parsed.matches_detected ?? 0,
+          thoughtsTokens,
+          responseChars: lastRawText.length,
+        },
+        client: {
+          userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
+          online: typeof navigator !== "undefined" ? navigator.onLine : undefined,
+          origin: typeof window !== "undefined" ? window.location.origin : undefined,
+        },
+      };
+
+      if (IS_DEV) {
+        console.info(`[AutoScan][${runId}] SUCCESS`, trace);
+      }
+
+      // 5. Log usage (fire-and-forget)
+      sendLog({
+        model: usedModel,
+        imageCount: uploadFiles.length,
+        inputTokens,
+        outputTokens,
+        durationMs,
+        status: "success",
+        trace,
+      });
+
+      capturePostHogEvent("ocr_scan_succeeded", {
+        runId,
+        model: usedModel,
+        imageCount: uploadFiles.length,
+        durationMs,
+        inputTokens,
+        outputTokens,
+        groupsCount: parsed.groups.length,
+        matchesDetected: parsed.matches_detected ?? 0,
+        jsonRepaired,
+        hadFallback,
+        attemptsCount: attempts.length,
+      });
+
+      // 6. Apply result
+      setProcessStage("Finalizing scores…");
+      const matchCount = parsed.matches_detected ?? 0;
+      const scanMeta: LastScanMeta = {
+        durationMs,
+        matchesDetected: matchCount,
+        screenshotCount: uploadFiles.length,
+      };
+      setLastScanMeta(scanMeta);
+      try {
+        sessionStorage.setItem(`scrimcalc-last-scan:${tournament.id}`, JSON.stringify(scanMeta));
+      } catch {
+        // ignore storage errors
+      }
+      toast.success(`Done in ${formatDurationMs(durationMs)}`);
       if (onOcrResult) onOcrResult(JSON.stringify(parsed, null, 2));
       uploadPreviews.forEach((p) => URL.revokeObjectURL(p));
       setUploadFiles([]);
       setUploadPreviews([]);
       setShowAddMatches(false);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "OCR failed";
-      setOcrError(msg);
-      toast.error(msg);
+      const durationMs = Date.now() - startTime;
+      const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+      const mapped = mapOcrException(err, stage, isOffline);
+      const errorCode =
+        stage === "gemini" && attempts.length > 0 && mapped.errorCode !== "OFFLINE"
+          ? summarizeAttemptErrorCode(attempts)
+          : mapped.errorCode;
+      const friendlyMessage = getFriendlyOcrMessage(errorCode, mapped.rawMessage);
 
-      // Log failure
-      fetch("/api/ocr/log", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "unknown", imageCount: uploadFiles.length, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - startTime, status: "error", errorMessage: msg }),
-      }).catch(() => {});
+      if (devRun) {
+        devRun.status = "error";
+        devRun.stageReached = stage;
+        devRun.finishedAt = new Date().toISOString();
+        devRun.errorCode = errorCode;
+        devRun.friendlyMessage = friendlyMessage;
+        devRun.rawError = mapped.rawMessage;
+        devRun.images = {
+          count: uploadFiles.length,
+          totalOrigKB,
+          totalPrepKB,
+          payloadKB,
+          files: fileMetas.slice(0, 100),
+        };
+        devRun.timings = { totalMs: durationMs, configMs, prepMs, geminiMs, parseMs };
+        recordDevEvent("failed", { stage, errorCode, rawError: mapped.rawMessage });
+      }
+
+      const trace: OcrTrace = {
+        runId,
+        source: "client",
+        stageReached: stage,
+        errorCode,
+        friendlyMessage,
+        rawError: mapped.rawMessage,
+        keyIndex: activeKeyIndex,
+        keyHint: activeKeyHint,
+        totalKeys,
+        tournamentId: tournament.id,
+        tournamentName: tournament.name,
+        teamCount: activeTeams.length,
+        images: {
+          count: uploadFiles.length,
+          totalOrigKB,
+          totalPrepKB,
+          payloadKB,
+          files: fileMetas.slice(0, 100),
+        },
+        timings: { totalMs: durationMs, configMs, prepMs, geminiMs, parseMs },
+        attempts,
+        client: {
+          userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
+          online: typeof navigator !== "undefined" ? navigator.onLine : undefined,
+          origin: typeof window !== "undefined" ? window.location.origin : undefined,
+        },
+      };
+
+      console.error(`[AutoScan][${runId}] FAILED at stage="${stage}" (${errorCode})`, trace);
+
+      setOcrError({
+        message: friendlyMessage,
+        code: errorCode,
+        runId,
+        debugText: JSON.stringify(trace, null, 2),
+      });
+      toast.error(`${friendlyMessage} (Ref: ${runId})`);
+
+      sendLog({
+        model: usedModel,
+        imageCount: uploadFiles.length,
+        inputTokens: 0,
+        outputTokens: 0,
+        durationMs,
+        status: "error",
+        errorMessage: mapped.rawMessage,
+        trace,
+      });
+
+      capturePostHogEvent("ocr_scan_failed", {
+        runId,
+        stage,
+        errorCode,
+        errorMessage: mapped.rawMessage.slice(0, 200),
+        imageCount: uploadFiles.length,
+        durationMs,
+        attemptsCount: attempts.length,
+      });
     } finally {
       setIsProcessing(false);
       setProcessStage("");
@@ -437,31 +2280,51 @@ export default function CalculateScreen({
       <div className="max-w-3xl mx-auto px-4 pt-4 pb-32">
 
         {/* ═══ Top Bar ═══ */}
-        <div className="flex items-center justify-between mb-5">
+        <div className="mb-4 space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button onClick={onClose} className="shrink-0 h-9 w-9 rounded-xl flex items-center justify-center transition-all active:scale-90" style={{ background: "rgba(124,58,237,0.1)", border: "1px solid rgba(124,58,237,0.2)" }}>
               <ChevronLeft className="h-4 w-4" style={{ color: "#a78bfa" }} />
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1 className="text-base font-bold text-white truncate">{tournament.name}</h1>
-              <p className="text-[11px] mt-0.5" style={{ color: "rgba(167,139,250,0.45)" }}>
-                {groups.length > 0 ? `${filteredGroups.length} teams · ${matchesDetected} match${matchesDetected !== 1 ? "es" : ""}` : "Calculate results"}
+              <p className="text-[11px] mt-0.5 truncate" style={{ color: "rgba(167,139,250,0.5)" }}>
+                {groups.length > 0
+                  ? `${filteredGroups.length} teams · ${matchesDetected} match${matchesDetected !== 1 ? "es" : ""}`
+                  : "Calculate results"}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {groups.length > 0 && (
-              <>
-                <button onClick={onCopyPrompt} className="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[11px] font-semibold transition-all active:scale-95" style={{ background: "rgba(124,58,237,0.1)", border: "1px solid rgba(124,58,237,0.15)", color: "#a78bfa" }} title="Copy Prompt">
-                  <ClipboardPaste className="h-3 w-3" /> Copy
+          {(IS_DEV || groups.length > 0 || tournament.splitEnabled) && (
+            <div className="flex items-center gap-1.5 flex-wrap pl-12 sm:pl-0 sm:shrink-0">
+              {IS_DEV && (
+                <button
+                  type="button"
+                  onClick={handleCopyDevData}
+                  className="h-7 px-2.5 rounded-lg flex items-center gap-1 text-[11px] font-bold transition-all active:scale-95"
+                  style={{
+                    background: devCopied ? "rgba(16,185,129,0.2)" : "rgba(245,158,11,0.14)",
+                    border: `1px solid ${devCopied ? "rgba(16,185,129,0.4)" : "rgba(245,158,11,0.35)"}`,
+                    color: devCopied ? "#6ee7b7" : "#fbbf24",
+                  }}
+                  title="Copy all OCR dev debug data"
+                >
+                  {devCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <span>{devCopied ? "Copied" : "Dev Copy"}</span>
                 </button>
-                <button onClick={onPasteJson} className="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[11px] font-semibold transition-all active:scale-95" style={{ background: "rgba(124,58,237,0.15)", border: "1px solid rgba(124,58,237,0.25)", color: "#c4b5fd" }} title="Paste JSON">
-                  <ClipboardPaste className="h-3 w-3" /> Paste
-                </button>
-              </>
-            )}
-            {tournament.splitEnabled && <GroupFilterDropdown value={groupFilter} onChange={setGroupFilter} groupCount={tournament.groupCount ?? 2} showFinal={tournament.teams.some(t => t.group === "final")} />}
-          </div>
+              )}
+              {groups.length > 0 && (
+                <>
+                  <button onClick={onCopyPrompt} className="h-7 px-2.5 rounded-lg flex items-center gap-1.5 text-[11px] font-semibold transition-all active:scale-95" style={{ background: "rgba(124,58,237,0.1)", border: "1px solid rgba(124,58,237,0.18)", color: "#a78bfa" }} title="Copy Prompt">
+                    <Copy className="h-3 w-3" /> Copy
+                  </button>
+                  <button onClick={onPasteJson} className="h-7 px-2.5 rounded-lg flex items-center gap-1.5 text-[11px] font-semibold transition-all active:scale-95" style={{ background: "rgba(124,58,237,0.15)", border: "1px solid rgba(124,58,237,0.28)", color: "#c4b5fd" }} title="Paste JSON">
+                    <ClipboardPaste className="h-3 w-3" /> Paste
+                  </button>
+                </>
+              )}
+              {tournament.splitEnabled && <GroupFilterDropdown value={groupFilter} onChange={setGroupFilter} groupCount={tournament.groupCount ?? 2} showFinal={tournament.teams.some(t => t.group === "final")} />}
+            </div>
+          )}
         </div>
 
         {groups.length === 0 ? (
@@ -537,7 +2400,11 @@ export default function CalculateScreen({
                   </div>
                   <div>
                     <p className="text-xs font-bold text-white">Upload Screenshots</p>
-                    <p className="text-[10px]" style={{ color: "rgba(52,211,153,0.5)" }}>AI reads scoreboards instantly · max {MAX_SCREENSHOTS}</p>
+                    <p className="text-[10px]" style={{ color: "rgba(52,211,153,0.5)" }}>
+                      {isProcessing
+                        ? `Scanning ${uploadFiles.length} screenshot${uploadFiles.length !== 1 ? "s" : ""}…`
+                        : "AI reads scoreboards instantly"}
+                    </p>
                   </div>
                 </div>
 
@@ -545,48 +2412,61 @@ export default function CalculateScreen({
                   <div className="flex gap-2 overflow-x-auto pb-1" style={{ scrollbarWidth: "none" }}>
                     {uploadPreviews.map((src, idx) => (
                       <div key={idx} onClick={() => setPreviewModalIndex(idx)} className="relative shrink-0 h-[72px] w-[72px] rounded-lg overflow-hidden border cursor-pointer group active:scale-95 transition-all" style={{ borderColor: "rgba(16,185,129,0.3)" }}>
-                        <img src={src} alt={`Screenshot ${idx + 1}`} className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-200" />
+                        <img src={src} alt={`Screenshot ${idx + 1}`} className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-200" loading="lazy" decoding="async" />
                         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-colors flex items-center justify-center pointer-events-none">
                           <Eye className="h-3.5 w-3.5 text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow" />
                         </div>
-                        <button onClick={(e) => { e.stopPropagation(); removeFile(idx); }} className="absolute top-0.5 right-0.5 h-4 w-4 rounded-full flex items-center justify-center bg-black/80 hover:bg-red-600 text-white transition-all active:scale-90 z-10"><XIcon className="h-2.5 w-2.5" /></button>
+                        {!isProcessing && (
+                          <button onClick={(e) => { e.stopPropagation(); removeFile(idx); }} className="absolute top-0.5 right-0.5 h-4 w-4 rounded-full flex items-center justify-center bg-black/80 hover:bg-red-600 text-white transition-all active:scale-90 z-10"><XIcon className="h-2.5 w-2.5" /></button>
+                        )}
                         <span className="absolute bottom-0.5 left-0.5 text-[8px] font-bold px-1 rounded bg-black/60 text-white z-10 pointer-events-none">{idx + 1}</span>
                       </div>
                     ))}
                   </div>
                 )}
 
-                <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFileSelect} className="hidden" id="ocr-file-input" />
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isProcessing}
-                  className="w-full flex items-center justify-center gap-3 py-4 rounded-xl border-2 border-dashed transition-all active:scale-[0.98]"
-                  style={{ borderColor: uploadFiles.length > 0 ? "rgba(16,185,129,0.3)" : "rgba(63,63,70,0.5)", background: uploadFiles.length > 0 ? "rgba(16,185,129,0.03)" : "rgba(24,24,27,0.3)" }}
-                >
-                  <Upload className="h-5 w-5 text-emerald-400/60" />
-                  <p className="text-xs font-semibold" style={{ color: uploadFiles.length > 0 ? "#34d399" : "rgba(161,161,170,0.7)" }}>
-                    {uploadFiles.length > 0 ? `${uploadFiles.length} screenshot${uploadFiles.length > 1 ? "s" : ""} added · tap for more` : "Tap to add screenshots"}
-                  </p>
-                </button>
-
-                {ocrError && (
-                  <div className="px-3 py-2 rounded-lg text-xs" style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.2)", color: "#f87171" }}>{ocrError}</div>
+                {!isProcessing && (
+                  <>
+                    <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFileSelect} className="hidden" id="ocr-file-input" />
+                    <button
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-full flex items-center justify-center gap-3 py-4 rounded-xl border-2 border-dashed transition-all active:scale-[0.98]"
+                      style={{ borderColor: uploadFiles.length > 0 ? "rgba(16,185,129,0.3)" : "rgba(63,63,70,0.5)", background: uploadFiles.length > 0 ? "rgba(16,185,129,0.03)" : "rgba(24,24,27,0.3)" }}
+                    >
+                      <Upload className="h-5 w-5 text-emerald-400/60" />
+                      <p className="text-xs font-semibold" style={{ color: uploadFiles.length > 0 ? "#34d399" : "rgba(161,161,170,0.7)" }}>
+                        {uploadFiles.length > 0 ? `${uploadFiles.length} screenshot${uploadFiles.length > 1 ? "s" : ""} added · tap for more` : "Tap to add screenshots"}
+                      </p>
+                    </button>
+                  </>
                 )}
+
+                {ocrError && <OcrErrorBanner error={ocrError} />}
 
                 <button
                   onClick={handleOcrSubmit}
                   disabled={uploadFiles.length === 0 || isProcessing}
-                  className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed"
-                  style={{ background: isProcessing ? "rgba(16,185,129,0.25)" : "linear-gradient(135deg, #059669, #10b981)", boxShadow: isProcessing ? "none" : "0 4px 20px rgba(16,185,129,0.3)" }}
+                  className={`w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.97] disabled:cursor-not-allowed ${isProcessing ? "opacity-95" : "disabled:opacity-40"}`}
+                  style={{
+                    background: isProcessing ? "rgba(16,185,129,0.18)" : "linear-gradient(135deg, #059669, #10b981)",
+                    border: isProcessing ? "1px solid rgba(52,211,153,0.35)" : "1px solid transparent",
+                    boxShadow: isProcessing ? "none" : "0 4px 20px rgba(16,185,129,0.3)",
+                  }}
                 >
-                  {isProcessing ? (<><Loader2 className="h-4 w-4 animate-spin" /> {processStage || "Processing…"}</>) : (<><ImageIcon className="h-4 w-4" /> Scan {uploadFiles.length} Screenshot{uploadFiles.length !== 1 ? "s" : ""}</>)}
+                  {isProcessing ? (
+                    <>
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-emerald-300" />
+                      <span className="truncate">{processStage || "Analyzing screenshots…"}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ImageIcon className="h-4 w-4 shrink-0" />
+                      <span>Scan {uploadFiles.length} Screenshot{uploadFiles.length !== 1 ? "s" : ""}</span>
+                    </>
+                  )}
                 </button>
 
-                {isProcessing && (
-                  <p className="text-[10px] text-center animate-pulse" style={{ color: "rgba(52,211,153,0.5)" }}>
-                    📱 Please keep screen on while processing…
-                  </p>
-                )}
+                {isProcessing && <ProcessingTimerNotice elapsedSec={elapsedSec} />}
 
                 <p className="text-[10px] text-center" style={{ color: "rgba(52,211,153,0.25)" }}>Processed by Gemini AI · no data stored</p>
               </div>
@@ -605,58 +2485,106 @@ export default function CalculateScreen({
                     </div>
                     <div>
                       <p className="text-xs font-bold text-white">Add More Matches</p>
-                      <p className="text-[10px]" style={{ color: "rgba(52,211,153,0.45)" }}>New matches merge with existing data</p>
+                      <p className="text-[10px]" style={{ color: "rgba(52,211,153,0.45)" }}>
+                        {isProcessing
+                          ? `Scanning ${uploadFiles.length} screenshot${uploadFiles.length !== 1 ? "s" : ""}…`
+                          : "New matches merge with existing data"}
+                      </p>
                     </div>
                   </div>
-                  <button onClick={() => { setShowAddMatches(false); uploadPreviews.forEach((p) => URL.revokeObjectURL(p)); setUploadFiles([]); setUploadPreviews([]); setOcrError(null); }} className="p-1.5 rounded-lg transition-colors" style={{ color: "rgba(52,211,153,0.4)" }}><X className="h-4 w-4" /></button>
+                  {!isProcessing && (
+                    <button onClick={() => { setShowAddMatches(false); uploadPreviews.forEach((p) => URL.revokeObjectURL(p)); setUploadFiles([]); setUploadPreviews([]); setOcrError(null); }} className="p-1.5 rounded-lg transition-colors" style={{ color: "rgba(52,211,153,0.4)" }}><X className="h-4 w-4" /></button>
+                  )}
                 </div>
 
                 {uploadPreviews.length > 0 && (
                   <div className="flex gap-2 overflow-x-auto pb-1" style={{ scrollbarWidth: "none" }}>
                     {uploadPreviews.map((src, idx) => (
                       <div key={idx} onClick={() => setPreviewModalIndex(idx)} className="relative shrink-0 h-16 w-16 rounded-lg overflow-hidden border cursor-pointer group active:scale-95 transition-all" style={{ borderColor: "rgba(16,185,129,0.3)" }}>
-                        <img src={src} alt={`Screenshot ${idx + 1}`} className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-200" />
+                        <img src={src} alt={`Screenshot ${idx + 1}`} className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-200" loading="lazy" decoding="async" />
                         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-colors flex items-center justify-center pointer-events-none">
                           <Eye className="h-3 w-3 text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow" />
                         </div>
-                        <button onClick={(e) => { e.stopPropagation(); removeFile(idx); }} className="absolute top-0.5 right-0.5 h-4 w-4 rounded-full flex items-center justify-center bg-black/80 hover:bg-red-600 text-white transition-all active:scale-90 z-10"><XIcon className="h-2.5 w-2.5" /></button>
+                        {!isProcessing && (
+                          <button onClick={(e) => { e.stopPropagation(); removeFile(idx); }} className="absolute top-0.5 right-0.5 h-4 w-4 rounded-full flex items-center justify-center bg-black/80 hover:bg-red-600 text-white transition-all active:scale-90 z-10"><XIcon className="h-2.5 w-2.5" /></button>
+                        )}
                         <span className="absolute bottom-0.5 left-0.5 text-[8px] font-bold px-0.5 rounded bg-black/60 text-white z-10 pointer-events-none">{idx + 1}</span>
                       </div>
                     ))}
                   </div>
                 )}
 
-                <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFileSelect} className="hidden" id="ocr-file-input-add" />
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isProcessing}
-                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-dashed transition-all active:scale-[0.98]"
-                  style={{ borderColor: uploadFiles.length > 0 ? "rgba(16,185,129,0.3)" : "rgba(63,63,70,0.5)", background: uploadFiles.length > 0 ? "rgba(16,185,129,0.03)" : "rgba(24,24,27,0.3)" }}
-                >
-                  <Upload className="h-4 w-4 text-emerald-400/70" />
-                  <p className="text-[11px] font-semibold" style={{ color: uploadFiles.length > 0 ? "#34d399" : "rgba(161,161,170,0.7)" }}>
-                    {uploadFiles.length > 0 ? `${uploadFiles.length} screenshot${uploadFiles.length > 1 ? "s" : ""} · tap for more` : "Tap to add screenshots"}
-                  </p>
-                </button>
-
-                {ocrError && (
-                  <div className="px-3 py-2 rounded-lg text-xs" style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.2)", color: "#f87171" }}>{ocrError}</div>
+                {!isProcessing && (
+                  <>
+                    <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFileSelect} className="hidden" id="ocr-file-input-add" />
+                    <button
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-dashed transition-all active:scale-[0.98]"
+                      style={{ borderColor: uploadFiles.length > 0 ? "rgba(16,185,129,0.3)" : "rgba(63,63,70,0.5)", background: uploadFiles.length > 0 ? "rgba(16,185,129,0.03)" : "rgba(24,24,27,0.3)" }}
+                    >
+                      <Upload className="h-4 w-4 text-emerald-400/70" />
+                      <p className="text-[11px] font-semibold" style={{ color: uploadFiles.length > 0 ? "#34d399" : "rgba(161,161,170,0.7)" }}>
+                        {uploadFiles.length > 0 ? `${uploadFiles.length} screenshot${uploadFiles.length > 1 ? "s" : ""} · tap for more` : "Tap to add screenshots"}
+                      </p>
+                    </button>
+                  </>
                 )}
+
+                {ocrError && <OcrErrorBanner error={ocrError} />}
 
                 <button
                   onClick={handleOcrSubmit}
                   disabled={uploadFiles.length === 0 || isProcessing}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed"
-                  style={{ background: isProcessing ? "rgba(16,185,129,0.25)" : "linear-gradient(135deg, #059669, #10b981)", boxShadow: isProcessing ? "none" : "0 4px 20px rgba(16,185,129,0.3)" }}
+                  className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-bold text-white transition-all active:scale-[0.97] disabled:cursor-not-allowed ${isProcessing ? "opacity-95" : "disabled:opacity-40"}`}
+                  style={{
+                    background: isProcessing ? "rgba(16,185,129,0.18)" : "linear-gradient(135deg, #059669, #10b981)",
+                    border: isProcessing ? "1px solid rgba(52,211,153,0.35)" : "1px solid transparent",
+                    boxShadow: isProcessing ? "none" : "0 4px 20px rgba(16,185,129,0.3)",
+                  }}
                 >
-                  {isProcessing ? (<><Loader2 className="h-4 w-4 animate-spin" /> {processStage || "Processing…"}</>) : (<><ImageIcon className="h-4 w-4" /> Scan {uploadFiles.length} Screenshot{uploadFiles.length !== 1 ? "s" : ""}</>)}
+                  {isProcessing ? (
+                    <>
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-emerald-300" />
+                      <span className="truncate">{processStage || "Analyzing screenshots…"}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ImageIcon className="h-4 w-4 shrink-0" />
+                      <span>Scan {uploadFiles.length} Screenshot{uploadFiles.length !== 1 ? "s" : ""}</span>
+                    </>
+                  )}
                 </button>
 
-                {isProcessing && (
-                  <p className="text-[10px] text-center animate-pulse" style={{ color: "rgba(52,211,153,0.5)" }}>
-                    📱 Please keep screen on while processing…
-                  </p>
-                )}
+                {isProcessing && <ProcessingTimerNotice elapsedSec={elapsedSec} />}
+              </div>
+            )}
+
+            {/* Scan completion pill */}
+            {lastScanMeta && (
+              <div className="mb-2.5">
+                <div
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full text-[11px] font-medium"
+                  style={{
+                    background: "rgba(16,185,129,0.1)",
+                    border: "1px solid rgba(16,185,129,0.24)",
+                    color: "#a7f3d0",
+                  }}
+                >
+                  <CheckCircle2 className="h-3 w-3 text-emerald-400 shrink-0" />
+                  <span>Done in</span>
+                  <span className="font-bold text-white tabular-nums">{formatDurationMs(lastScanMeta.durationMs)}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLastScanMeta(null);
+                      try { sessionStorage.removeItem(`scrimcalc-last-scan:${tournament.id}`); } catch { /* ignore */ }
+                    }}
+                    className="p-0.5 rounded-full text-emerald-200/45 hover:text-emerald-100 hover:bg-emerald-500/20 transition-colors shrink-0"
+                    aria-label="Dismiss scan summary"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -807,7 +2735,9 @@ export default function CalculateScreen({
               {uploadFiles[previewModalIndex]?.name && <span className="text-xs text-white/40 truncate max-w-[160px]">{uploadFiles[previewModalIndex].name}</span>}
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={() => removeFile(previewModalIndex)} className="p-2 rounded-xl bg-red-500/15 hover:bg-red-500/30 text-red-400 transition-colors"><Trash2 className="h-4 w-4" /></button>
+              {!isProcessing && (
+                <button onClick={() => removeFile(previewModalIndex)} className="p-2 rounded-xl bg-red-500/15 hover:bg-red-500/30 text-red-400 transition-colors"><Trash2 className="h-4 w-4" /></button>
+              )}
               <button onClick={() => setPreviewModalIndex(null)} className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"><X className="h-4 w-4" /></button>
             </div>
           </div>

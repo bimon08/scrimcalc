@@ -1,8 +1,22 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/resolveAuth";
-import { generatePrompt } from "@/lib/prompt";
 import { Team } from "@/lib/types";
 import { prisma } from "@/lib/prisma";
+import { generateDirectPrompt } from "@/lib/prompt";
+import { parseGeminiJson } from "@/lib/ocrMerge";
+import {
+  OCR_MODELS,
+  OcrAttemptLog,
+  OcrStage,
+  OcrTrace,
+  createOcrRunId,
+  encodeOcrDiagnostic,
+  getFriendlyOcrMessage,
+  getKeyHint,
+  mapGeminiHttpError,
+  mapOcrException,
+  summarizeAttemptErrorCode,
+} from "@/lib/ocrDiagnostics";
 
 // Allow up to 300s (5 min) — 16+ full-res screenshots can take a while
 export const maxDuration = 300;
@@ -16,28 +30,52 @@ export const maxDuration = 300;
  * Sends images + prompt to Gemini Flash for OCR, returns the parsed JSON.
  */
 export async function POST(req: Request) {
+  const runId = createOcrRunId();
+  const startTime = Date.now();
   const caller = await resolveAuth(req);
   if (!caller) {
+    console.warn("[OCR:server]", JSON.stringify({ runId, event: "unauthorized" }));
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-
-  const userEmail = caller.userId ?? "unknown";
+  let userEmail = "unknown";
+  try {
+    const { auth: getAuth } = await import("@root/auth");
+    const session = await getAuth();
+    if (session?.user?.email) {
+      userEmail = session.user.email;
+    } else {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: caller.userId },
+        select: { email: true },
+      });
+      userEmail = dbUser?.email ?? caller.userId;
+    }
+  } catch {
+    userEmail = caller.userId;
+  }
 
   // Support multiple API keys (comma-separated) for rotation on rate limits
   const apiKeys = (process.env.GEMINI_API_KEYS || process.env.GOOGLE_GEMINI_API_KEY || "")
     .split(",")
-    .map(k => k.trim())
+    .map((k) => k.trim())
     .filter(Boolean);
 
   if (apiKeys.length === 0) {
+    console.error("[OCR:server]", JSON.stringify({ runId, userEmail, event: "no_api_keys" }));
     return NextResponse.json(
       { error: "Gemini API key not configured" },
       { status: 500 },
     );
   }
 
-  console.log(`OCR: ${apiKeys.length} API key(s) available for rotation`);
+  let stage: OcrStage = "prepare";
+  const attempts: OcrAttemptLog[] = [];
+  let imageCount = 0;
+  let usedModel = "unknown";
+  let lastKeyIdx = 0;
+  let totalOrigKB = 0;
+  let payloadKB = 0;
 
   try {
     const formData = await req.formData();
@@ -52,7 +90,8 @@ export async function POST(req: Request) {
       }
     }
 
-    if (imageFiles.length === 0) {
+    imageCount = imageFiles.length;
+    if (imageCount === 0) {
       return NextResponse.json(
         { error: "No images uploaded" },
         { status: 400 },
@@ -60,127 +99,241 @@ export async function POST(req: Request) {
     }
 
     const prompt = generateDirectPrompt(teams);
-    const models = [
-      "gemini-4-hydrogen",
-      "gemini-3.8-flash",
-      "gemini-3.7-flash",
-      "gemini-3.6-flash",
-      "gemini-3.5-flash",
-    ];
-
-    const startTime = Date.now();
+    const models = [...OCR_MODELS];
 
     // Convert all images to base64 once
-    const imageParts = await Promise.all(
+    const prepStart = Date.now();
+    const fileMeta = await Promise.all(
       imageFiles.map(async (file) => {
         const buffer = Buffer.from(await file.arrayBuffer());
         const base64 = buffer.toString("base64");
-        return { inline_data: { mime_type: file.type || "image/jpeg", data: base64 } };
+        const origKB = Math.round(file.size / 1024);
+        totalOrigKB += origKB;
+        return {
+          part: { inline_data: { mime_type: file.type || "image/jpeg", data: base64 } },
+          meta: { name: file.name, type: file.type || "image/jpeg", origKB, prepKB: origKB },
+        };
       }),
     );
+    const prepMs = Date.now() - prepStart;
 
     const requestBody = JSON.stringify({
-      contents: [{ parts: [{ text: prompt }, ...imageParts] }],
+      contents: [{ parts: [{ text: prompt }, ...fileMeta.map((f) => f.part)] }],
       generationConfig: { temperature: 0, maxOutputTokens: 65536 },
     });
+    payloadKB = Math.round(Buffer.byteLength(requestBody, "utf8") / 1024);
 
-    console.log(`Processing ${imageFiles.length} images in single API call`);
+    console.info(
+      "[OCR:server]",
+      JSON.stringify({ runId, userEmail, event: "start", imageCount, payloadKB, totalKeys: apiKeys.length }),
+    );
 
-    /** Delay helper */
     const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    stage = "gemini";
+    const geminiStart = Date.now();
 
-    // Try all combinations: key × model × retries
-    let geminiResponse: Response | null = null;
-    let usedModel = models[0];
+    let geminiResult: Record<string, unknown> | null = null;
     let usedKeyIdx = 0;
 
     outer:
     for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
       const currentKey = apiKeys[keyIdx];
+      const keyHint = getKeyHint(currentKey);
+      lastKeyIdx = keyIdx;
 
       for (const model of models) {
         for (let attempt = 0; attempt < 3; attempt++) {
           if (attempt > 0) {
-            const waitMs = 2000 * attempt; // 2s, 4s backoff
-            console.log(`Key ${keyIdx + 1}: Retrying ${model} in ${waitMs}ms (attempt ${attempt + 1})...`);
-            await delay(waitMs);
+            await delay(2000 * attempt);
           }
 
+          const attemptStart = Date.now();
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${currentKey}`;
-          const res = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: requestBody,
-          });
+          let res: Response;
+          try {
+            res = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: requestBody,
+            });
+          } catch (fetchErr) {
+            const mapped = mapOcrException(fetchErr, "gemini");
+            attempts.push({
+              model,
+              attempt: attempt + 1,
+              keyIndex: keyIdx + 1,
+              keyHint,
+              httpStatus: null,
+              errorCode: mapped.errorCode,
+              message: mapped.rawMessage,
+              durationMs: Date.now() - attemptStart,
+            });
+            continue;
+          }
 
           if (res.ok) {
-            geminiResponse = res;
+            geminiResult = (await res.json()) as Record<string, unknown>;
             usedModel = model;
             usedKeyIdx = keyIdx;
+            attempts.push({
+              model,
+              attempt: attempt + 1,
+              keyIndex: keyIdx + 1,
+              keyHint,
+              httpStatus: res.status,
+              durationMs: Date.now() - attemptStart,
+            });
             break outer;
           }
 
-          if (res.status === 503 || res.status === 429) {
-            console.warn(`Key ${keyIdx + 1}: ${model} rate-limited (${res.status}), attempt ${attempt + 1}/3`);
-            continue; // Retry same model
-          }
-
-          if (res.status === 404) {
-            break; // Model deprecated, try next model
-          }
-
-          // If this key is invalid (400/401/403), skip to next key
-          if (res.status === 400 || res.status === 401 || res.status === 403) {
-            console.warn(`Key ${keyIdx + 1}: Invalid or forbidden (${res.status}), trying next key...`);
-            continue outer; // skip remaining models+retries for this key
-          }
-
           const errBody = await res.text();
-          throw new Error(`API error ${res.status} — ${errBody.slice(0, 200)}`);
+          const mapped = mapGeminiHttpError(res.status, errBody);
+          attempts.push({
+            model,
+            attempt: attempt + 1,
+            keyIndex: keyIdx + 1,
+            keyHint,
+            httpStatus: res.status,
+            errorCode: mapped.errorCode,
+            geminiStatus: mapped.geminiStatus,
+            message: mapped.message,
+            durationMs: Date.now() - attemptStart,
+          });
+
+          if (mapped.retrySameModel) continue;
+          if (mapped.rotateKey && !mapped.skipModel) continue outer;
+          if (mapped.skipModel) break;
+          throw new Error(`API error ${res.status} — ${mapped.message}`);
         }
 
-        if (geminiResponse) break;
+        if (geminiResult) break;
       }
     }
 
-    if (!geminiResponse) {
-      throw new Error(`All ${apiKeys.length} API key(s) × ${models.length} models exhausted after retries`);
+    const geminiMs = Date.now() - geminiStart;
+    if (!geminiResult) {
+      const code = summarizeAttemptErrorCode(attempts);
+      throw new Error(`${code}: All ${apiKeys.length} API key(s) × ${models.length} models exhausted`);
     }
 
-    console.log(`Success with key ${usedKeyIdx + 1}, model ${usedModel}`);
-
-    const geminiResult = await geminiResponse.json();
-    const textContent = geminiResult?.candidates?.[0]?.content?.parts?.[0]?.text;
-    const usageMetadata = geminiResult?.usageMetadata;
+    stage = "parse";
+    const parseStart = Date.now();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const candidate = (geminiResult as any)?.candidates?.[0];
+    const finishReason: string | undefined = candidate?.finishReason;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const blockReason: string | undefined = (geminiResult as any)?.promptFeedback?.blockReason;
+    const textContent: string | undefined = candidate?.content?.parts?.[0]?.text;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const usageMetadata = (geminiResult as any)?.usageMetadata;
     const inputTokens = usageMetadata?.promptTokenCount ?? 0;
     const outputTokens = usageMetadata?.candidatesTokenCount ?? 0;
 
     if (!textContent) {
-      throw new Error("No response text from Gemini");
+      throw new Error(blockReason ? `SAFETY_BLOCKED: ${blockReason}` : `No response text from Gemini (finishReason=${finishReason ?? "unknown"})`);
     }
 
-    const jsonStr = extractJson(textContent);
-    let parsed;
-    try {
-      parsed = JSON.parse(jsonStr);
-    } catch {
-      const repaired = repairJson(jsonStr);
-      parsed = JSON.parse(repaired);
-      console.log("JSON was truncated, auto-repaired");
+    const { parsed, jsonRepaired } = parseGeminiJson<{ matches_detected?: number; groups?: unknown[] }>(textContent);
+
+    if (!parsed || !Array.isArray(parsed.groups)) {
+      throw new Error("INVALID_JSON_SCHEMA: missing 'groups' array");
     }
 
+    const parseMs = Date.now() - parseStart;
     const durationMs = Date.now() - startTime;
-    console.log(`OCR completed: ${imageFiles.length} images, ${durationMs}ms, key ${usedKeyIdx + 1}, model ${usedModel}`);
+    const hadFallback = usedModel !== models[0];
+    const trace: OcrTrace = {
+      runId,
+      source: "server",
+      stageReached: "done",
+      keyIndex: usedKeyIdx + 1,
+      keyHint: getKeyHint(apiKeys[usedKeyIdx]),
+      totalKeys: apiKeys.length,
+      isCollaborator: caller.isCollaborator,
+      teamCount: teams.length,
+      images: {
+        count: imageCount,
+        totalOrigKB,
+        totalPrepKB: totalOrigKB,
+        payloadKB,
+        files: fileMeta.map((f) => f.meta),
+      },
+      timings: { totalMs: durationMs, prepMs, geminiMs, parseMs },
+      attempts,
+      result: {
+        usedModel,
+        finishReason,
+        blockReason,
+        jsonRepaired,
+        hadFallback,
+        groupsCount: parsed.groups.length,
+        matchesDetected: parsed.matches_detected ?? 0,
+        responseChars: textContent.length,
+      },
+    };
 
-    // Log successful API call
-    await logApiUsage(caller.userId, userEmail, usedModel, imageFiles.length, inputTokens, outputTokens, durationMs, "success");
+    console.info(
+      "[OCR:server]",
+      JSON.stringify({ runId, userEmail, status: "success", usedModel, imageCount, durationMs, hadFallback, jsonRepaired }),
+    );
 
-    return NextResponse.json({ data: parsed });
+    const summary = `${usedModel} · ${imageCount} img · ${durationMs}ms${hadFallback ? " (fallback)" : ""}${jsonRepaired ? " (repaired)" : ""}`;
+    await logApiUsage(
+      caller.userId,
+      userEmail,
+      usedModel,
+      imageCount,
+      inputTokens,
+      outputTokens,
+      durationMs,
+      "success",
+      encodeOcrDiagnostic("success", summary, trace),
+    );
+
+    return NextResponse.json({ data: parsed, runId });
   } catch (err: unknown) {
-    console.error("OCR route error:", err);
-    const message =
-      err instanceof Error ? err.message : "Unknown error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const durationMs = Date.now() - startTime;
+    const mapped = mapOcrException(err, stage);
+    const errorCode =
+      attempts.length > 0 && stage === "gemini"
+        ? summarizeAttemptErrorCode(attempts)
+        : mapped.errorCode;
+    const friendly = getFriendlyOcrMessage(errorCode, mapped.rawMessage);
+
+    const trace: OcrTrace = {
+      runId,
+      source: "server",
+      stageReached: stage,
+      errorCode,
+      friendlyMessage: friendly,
+      rawError: mapped.rawMessage,
+      keyIndex: lastKeyIdx + 1,
+      keyHint: apiKeys[lastKeyIdx] ? getKeyHint(apiKeys[lastKeyIdx]) : "none",
+      totalKeys: apiKeys.length,
+      isCollaborator: caller.isCollaborator,
+      images: { count: imageCount, totalOrigKB, totalPrepKB: totalOrigKB, payloadKB, files: [] },
+      timings: { totalMs: durationMs },
+      attempts,
+    };
+
+    console.error(
+      "[OCR:server]",
+      JSON.stringify({ runId, userEmail, status: "error", stage, errorCode, rawError: mapped.rawMessage, attempts }),
+    );
+
+    await logApiUsage(
+      caller.userId,
+      userEmail,
+      usedModel,
+      imageCount,
+      0,
+      0,
+      durationMs,
+      "error",
+      encodeOcrDiagnostic("error", `[${errorCode}] ${friendly}`, trace),
+    );
+
+    return NextResponse.json({ error: friendly, errorCode, runId }, { status: 500 });
   }
 }
 
@@ -203,186 +356,4 @@ async function logApiUsage(
   } catch (e) {
     console.error("Failed to log API usage:", e);
   }
-}
-
-/** Extract JSON from Gemini response text */
-function extractJson(text: string): string {
-  const fenced = text.match(/```(?:json)?\s*\n?([\s\S]*?)```/);
-  if (fenced) return fenced[1].trim();
-  const braceStart = text.indexOf("{");
-  const braceEnd = text.lastIndexOf("}");
-  if (braceStart !== -1 && braceEnd > braceStart)
-    return text.slice(braceStart, braceEnd + 1);
-  return text.trim();
-}
-
-/** Repair truncated/malformed JSON — close unclosed brackets, fix trailing commas */
-function repairJson(jsonStr: string): string {
-  let s = jsonStr.trim();
-
-  // Walk backwards to find the last "complete" token
-  while (s.length > 0) {
-    const last = s[s.length - 1];
-    if (last === '}' || last === ']' || last === '"' || last === 'e' || last === 'l' || /\d/.test(last)) break;
-    s = s.slice(0, -1);
-  }
-
-  // Remove trailing commas before closing brackets
-  s = s.replace(/,\s*([\]}])/g, '$1');
-
-  try { JSON.parse(s); return s; } catch { /* needs more repair */ }
-
-  // Track open brackets
-  const stack: string[] = [];
-  let inString = false;
-  let escape = false;
-
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (escape) { escape = false; continue; }
-    if (ch === '\\' && inString) { escape = true; continue; }
-    if (ch === '"') { inString = !inString; continue; }
-    if (inString) continue;
-    if (ch === '{') stack.push('}');
-    else if (ch === '[') stack.push(']');
-    else if (ch === '}' || ch === ']') stack.pop();
-  }
-
-  if (inString) s += '"';
-  s = s.replace(/,\s*$/, '');
-  s = s.replace(/:\s*$/, ': null');
-  s = s.replace(/,\s*([\]}])/g, '$1');
-
-  while (stack.length > 0) {
-    const closer = stack.pop()!;
-    s = s.replace(/,\s*$/, '');
-    s += closer;
-  }
-
-  return s;
-}
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-/** Merge results from multiple batches into a single GeminiOutput.
- *  Each batch returns its own match numbering (1,2,3...).
- *  We renumber them sequentially across batches:
- *    Batch 0 matches: 1,2,3,4
- *    Batch 1 matches: 5,6,7,8
- *    etc.
- *  Groups with the same name across batches are merged.
- */
-function mergeBatchResults(batchDatas: Record<string, any>[]): Record<string, any> {
-  const groupMap = new Map<string, any>();
-  let totalMatches = 0;
-
-  for (const batchData of batchDatas) {
-    const batchMatchCount = batchData.matches_detected || 0;
-    const matchOffset = totalMatches; // Offset for renumbering
-
-    for (const group of (batchData.groups || [])) {
-      const key = (group.group || "").toUpperCase().trim();
-      if (!groupMap.has(key)) {
-        groupMap.set(key, {
-          group: group.group,
-          players: [...(group.players || [])],
-          matches: [],
-        });
-      }
-
-      const existing = groupMap.get(key)!;
-
-      // Merge players (deduplicate)
-      for (const p of (group.players || [])) {
-        if (!existing.players.includes(p)) {
-          existing.players.push(p);
-        }
-      }
-
-      // Add matches with renumbered match numbers
-      for (const match of (group.matches || [])) {
-        existing.matches.push({
-          ...match,
-          match: match.match + matchOffset,
-        });
-      }
-    }
-
-    totalMatches += batchMatchCount;
-  }
-
-  return {
-    matches_detected: totalMatches,
-    groups: Array.from(groupMap.values()),
-  };
-}
-/* eslint-enable @typescript-eslint/no-explicit-any */
-
-/**
- * Direct prompt for API-based OCR (no multi-turn upload flow needed).
- * Gemini sees all images at once.
- */
-function generateDirectPrompt(teams: Team[]): string {
-  const hasTeams = teams.length > 0;
-
-  const rosterSection = hasTeams
-    ? `\nREGISTERED TEAMS (${teams.length}):
-${teams
-  .map((t, i) => {
-    const playerList =
-      t.players && t.players.length > 0
-        ? ` — Players: ${t.players.join(", ")}`
-        : "";
-    return `${i + 1}. ${t.name}${playerList}`;
-  })
-  .join("\n")}
-`
-    : "";
-
-  return `Extract BGMI scoreboard stats from the screenshots provided.
-${rosterSection}
-BGMI SCOREBOARD LAYOUT:
-- LEFT PANEL: #1 (crown icon) and #2 (silver icon) teams — each shows player rows: "[Name] ... [N finishes]"
-- RIGHT PANEL: Positions #3–#14 in separate blocks, each block has a position header + player rows
-- Each player row: "[PlayerName]    [N finishes]" — the digit BEFORE the word "finishes" is their KILL COUNT
-- Players in the same position block = teammates (max 4 per squad)
-- Multiple screenshots per match (scrollable view). Same #1 and #2 teams = same match.
-- Read ALL position blocks visible, including partially visible ones at screen edges.
-
-DIGIT READING — CRITICAL:
-- Zoom into each "N finishes" text mentally. The digit is small but distinct:
-  • "1 finishes" has a single vertical stroke with a small top serif — do NOT confuse with "0" (round/oval shape)
-  • "3 finishes" has two curved bumps on the right — do NOT confuse with "2" (flat bottom horizontal stroke)
-  • "0 finishes" is a closed oval/circle — only output 0 if you clearly see the oval
-- If a digit is ambiguous between 0 and 1, lean toward 1 (1-kill is far more common than 0-kill for a visible player)
-- NEVER default any kill count to 0. Read each one individually.
-
-PLAYER NAME MATCHING:
-- If a registered team roster is provided above, match each in-game name to the closest registered player
-- In-game names often differ slightly from registered names (extra symbols, case changes, Unicode variants)
-- Use the EXACT in-game name as shown on screen in the output (do not substitute the registered name)
-
-TASK:
-1. Group images by match (same #1/#2 = same match). Label M1, M2, M3…
-2. For each match, read EVERY position block: position number, exact player names (preserve Unicode/symbols), and kill counts
-3. Match players to registered teams. Unmatched players → use group letters A, B, C…
-4. NEVER merge two position blocks into one group. Each position block = exactly one group.
-5. Do NOT calculate points. Only output positions and kills.
-6. VERIFICATION: After extracting all data, re-read each kill count digit one more time.
-
-OUTPUT FORMAT — CRITICAL RULES:
-- Wrap the JSON in a \`\`\`json code block
-- Output COMPACT/MINIFIED JSON on a single line (no indentation, no newlines inside the JSON)
-- The ENTIRE JSON must be complete and valid — never stop mid-way
-- Do NOT write anything after the closing \`\`\` of the code block — no summary, no explanation, nothing
-
-Example output format:
-\`\`\`json
-{"matches_detected":4,"groups":[{"group":"TeamName","players":["Player1","Player2"],"matches":[{"match":1,"position":1,"playerKills":{"Player1":5,"Player2":3}}]}]}
-\`\`\`
-
-RULES:
-- One position block = one group entry. Never combine blocks.
-- Player names EXACTLY as on screen — preserve all Unicode, CJK, special chars, superscripts, subscripts
-- "players" = union of all unique players seen across ALL matches for that group
-- Skip matches where a team doesn't appear at all`;
 }
