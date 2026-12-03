@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/resolveAuth";
 import { getKeyHint, OCR_MODELS } from "@/lib/ocrDiagnostics";
+import { hasAnyServerFallback } from "@/lib/ocrServerFallback";
 import { requireAutoScanAccess } from "@/lib/subscriptionServer";
 
 /**
@@ -25,9 +26,25 @@ export async function GET(req: Request) {
     .map((k) => k.trim())
     .filter(Boolean);
 
-  if (apiKeys.length === 0) {
+  const hasServerFallback = hasAnyServerFallback(process.env);
+
+  if (apiKeys.length === 0 && !hasServerFallback) {
     console.error("[OCR:config]", JSON.stringify({ event: "no_api_keys", userId: caller.userId }));
     return NextResponse.json({ error: "No API keys configured" }, { status: 500 });
+  }
+
+  if (apiKeys.length === 0) {
+    return NextResponse.json({
+      key: "",
+      keyIndex: 0,
+      rawKeyIndex: -1,
+      keyHint: "fallback",
+      totalKeys: 0,
+      keys: [],
+      hasServerFallback: true,
+      isCollaborator: caller.isCollaborator,
+      models: OCR_MODELS,
+    });
   }
 
   const url = new URL(req.url);
@@ -93,6 +110,7 @@ export async function GET(req: Request) {
     rawKeyIndex: keyIndex,
     keyHint,
     totalKeys: apiKeys.length,
+    hasServerFallback,
     ...(keyPool ? { keys: keyPool } : {}),
     isCollaborator: caller.isCollaborator,
     models: OCR_MODELS,

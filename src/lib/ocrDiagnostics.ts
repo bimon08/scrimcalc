@@ -1,27 +1,92 @@
-// Ordered fastest/cleanest first across observed latency & 503 reliability; flash-lite stays warm as hedge/backup
+// Ordered fastest/cleanest first across observed latency & 503 reliability; Google-recommended 3.5-flash-lite + legacy 3.x backups follow
 export const OCR_MODELS = [
   "gemini-3-flash-preview",
+  "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
   "gemini-3.1-flash-lite-preview",
   "gemini-3.8-flash",
   "gemini-4-hydrogen",
   "gemini-3.6-flash",
+  "gemini-3.7-flash",
+  "gemini-3.5-flash",
 ] as const;
 
 export type OcrThinkingLevel = "MINIMAL" | "LOW" | "MEDIUM";
 
-/** Pick per-model thinking budget tuned for speed and accuracy across Gemini 3.x families. */
+/** Whether a model accepts thinkingConfig.thinkingLevel (Gemini 3.x / 4 do; 2.5 GA does not). */
+export function supportsThinkingLevelConfig(model: string): boolean {
+  return !model.startsWith("gemini-2.5");
+}
+
+/** Pick per-model thinking budget tuned for speed and accuracy across Gemini 3.x/4 families. */
 export function resolveOcrThinkingLevel(
   model: string,
-  mode: "grouping" | "extract",
+  _mode: "grouping" | "extract",
 ): OcrThinkingLevel {
-  if (model.startsWith("gemini-3.1-flash-lite")) {
+  if (model.startsWith("gemini-3.1-flash-lite") || model.startsWith("gemini-3.5-flash-lite")) {
     return "MEDIUM";
   }
-  if (mode === "grouping") {
-    return model === "gemini-3-flash-preview" ? "LOW" : "MINIMAL";
-  }
+  // gemini-3-flash-preview, gemini-3.8-flash, and gemini-4-hydrogen reject MINIMAL (400 INVALID_ARGUMENT)
   return "LOW";
+}
+
+/** Order candidate OCR models cleanly: healthy preferredModel first, other healthy next, overloaded next, quota-exhausted last. */
+export function orderOcrModels(
+  models: readonly string[],
+  opts: {
+    deadModels: Set<string>;
+    overloadedModels: Set<string>;
+    quotaExhaustedModels?: Set<string>;
+    preferredModel?: string;
+  },
+): string[] {
+  const { deadModels, overloadedModels, quotaExhaustedModels, preferredModel } = opts;
+  const seen = new Set<string>();
+  const healthy: string[] = [];
+  const overloaded: string[] = [];
+  const quotaExhausted: string[] = [];
+
+  const pushUnique = (model: string, target: string[]) => {
+    if (!model || deadModels.has(model) || seen.has(model)) return;
+    seen.add(model);
+    target.push(model);
+  };
+
+  if (
+    preferredModel &&
+    models.includes(preferredModel) &&
+    !overloadedModels.has(preferredModel) &&
+    !quotaExhaustedModels?.has(preferredModel)
+  ) {
+    pushUnique(preferredModel, healthy);
+  }
+  for (const m of models) {
+    if (quotaExhaustedModels?.has(m)) {
+      pushUnique(m, quotaExhausted);
+    } else if (overloadedModels.has(m)) {
+      pushUnique(m, overloaded);
+    } else {
+      pushUnique(m, healthy);
+    }
+  }
+  return [...healthy, ...overloaded, ...quotaExhausted];
+}
+
+/** Compute an adaptive per-attempt fallback timeout cap that avoids premature 22s kills at peak load. */
+export function resolveFallbackTimeoutCapMs(
+  timeoutMs: number,
+  explicitCapMs?: number,
+): number {
+  if (explicitCapMs !== undefined && explicitCapMs > 0) {
+    return Math.min(timeoutMs, explicitCapMs);
+  }
+  if (timeoutMs <= 55_000) {
+    return Math.min(timeoutMs, Math.max(32_000, Math.round(timeoutMs * 0.8)));
+  }
+  if (timeoutMs <= 90_000) {
+    return Math.min(timeoutMs, 55_000);
+  }
+  return Math.min(timeoutMs, 65_000);
 }
 
 export type OcrErrorCode =
@@ -179,10 +244,12 @@ export function mapGeminiHttpError(
   retrySameModel: boolean;
   rotateKey: boolean;
   skipModel: boolean;
+  isDailyOrModelQuota?: boolean;
 } {
   const { geminiStatus, geminiMessage, geminiReason } = parseGeminiErrorBody(rawBody);
+  const fullText = `${geminiStatus ?? ""} ${geminiReason ?? ""} ${geminiMessage ?? ""} ${rawBody}`;
   const msg = (geminiMessage || rawBody || `HTTP ${httpStatus}`).slice(0, 300);
-  const combined = `${geminiStatus ?? ""} ${geminiReason ?? ""} ${msg}`.toLowerCase();
+  const combined = fullText.toLowerCase();
 
   if (httpStatus === 404) {
     return {
@@ -196,6 +263,7 @@ export function mapGeminiHttpError(
   }
 
   if (httpStatus === 429) {
+    const isDailyOrModelQuota = /perday|free_tier|limit:\s*0|check your plan and billing/i.test(combined);
     return {
       errorCode: "RATE_LIMITED",
       geminiStatus,
@@ -203,6 +271,7 @@ export function mapGeminiHttpError(
       retrySameModel: true,
       rotateKey: true,
       skipModel: true,
+      isDailyOrModelQuota,
     };
   }
 

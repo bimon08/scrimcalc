@@ -40,6 +40,19 @@ describe("ocrMerge", () => {
     );
     assert.equal(truncated.jsonRepaired, true);
     assert.equal(truncated.parsed.groups[0].group, "EST");
+
+    // Handles trailing non-whitespace text / second block after valid JSON (position-after-JSON error)
+    const trailingGarbage = parseGeminiJson(
+      '{"matches_detected":1,"groups":[{"group":"EST","players":["P1"],"matches":[{"match":1,"position":1,"playerKills":{"P1":5}}]}]}\n   extra trailing text }',
+    );
+    assert.equal(trailingGarbage.jsonRepaired, true);
+    assert.equal(trailingGarbage.parsed.groups[0].group, "EST");
+
+    const trailingSecondObj = parseGeminiJson(
+      '{"matches_detected":1,"groups":[{"group":"Medicine","players":["M1"],"matches":[{"match":1,"position":2,"playerKills":{"M1":2}}]}]}\n{"note":"ignored"}',
+    );
+    assert.equal(trailingSecondObj.jsonRepaired, true);
+    assert.equal(trailingSecondObj.parsed.groups[0].group, "Medicine");
   });
 
   it("merges multiple matches and isolates unrelated unmatched letters", () => {

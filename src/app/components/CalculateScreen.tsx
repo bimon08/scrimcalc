@@ -32,8 +32,11 @@ import {
   getFriendlyOcrMessage,
   mapGeminiHttpError,
   mapOcrException,
+  orderOcrModels,
+  resolveFallbackTimeoutCapMs,
   resolveOcrThinkingLevel,
   summarizeAttemptErrorCode,
+  supportsThinkingLevelConfig,
 } from "@/lib/ocrDiagnostics";
 import {
   OcrKeyEntry,
@@ -133,6 +136,7 @@ interface OcrConfigResponse {
   rawKeyIndex?: number;
   keyHint?: string;
   totalKeys?: number;
+  hasServerFallback?: boolean;
   keys?: OcrKeyEntry[];
   models: string[];
 }
@@ -140,6 +144,8 @@ interface OcrConfigResponse {
 interface SharedModelState {
   deadModels: Set<string>;
   overloadedModels: Set<string>;
+  quotaExhaustedModels: Set<string>;
+  lastWinningModel?: string;
   noMinimalModels: Set<string>;
   downToLowModels: Set<string>;
   plainOnlyModels: Set<string>;
@@ -147,6 +153,7 @@ interface SharedModelState {
   cooledKeyIndices: Set<number>;
   timedOutKeysByModel: Map<string, Set<number>>;
   overloadedKeysByModel: Map<string, Set<number>>;
+  rateLimitedKeysByModel: Map<string, Set<number>>;
 }
 
 interface PreparedPart {
@@ -276,6 +283,16 @@ interface GeminiCallResult {
   usageMetadata?: unknown;
 }
 
+const MAX_SERVER_FALLBACK_BYTES = 3_400_000;
+
+function estimateServerFallbackBytes(parts: GeminiContentPart[]): number {
+  let bytes = 512;
+  for (const part of parts) {
+    bytes += "text" in part ? part.text.length + 32 : part.inline_data.data.length + 96;
+  }
+  return bytes;
+}
+
 async function callGeminiWithFailover(opts: {
   runId: string;
   label: string;
@@ -283,9 +300,15 @@ async function callGeminiWithFailover(opts: {
   thinkingLevel: OcrThinkingLevel | ((model: string) => OcrThinkingLevel);
   maxOutputTokens: number;
   timeoutMs?: number;
+  fallbackTimeoutCapMs?: number;
   hedgeAfterMs?: number;
   hedgeRetryPrimaryFirst?: boolean;
   preferSingleSweepOnOverload?: boolean;
+  allowRecoveryPass?: boolean;
+  maxKeyRoundsOverride?: number;
+  fallbackMode?: "grouping" | "extract";
+  allowServerFallback?: boolean;
+  validateResponse?: (text: string) => void;
   models: string[];
   keyPool: OcrKeyEntry[];
   startKeyOffset: number;
@@ -305,9 +328,15 @@ async function callGeminiWithFailover(opts: {
     thinkingLevel,
     maxOutputTokens,
     timeoutMs = 120_000,
+    fallbackTimeoutCapMs,
     hedgeAfterMs,
     hedgeRetryPrimaryFirst = false,
     preferSingleSweepOnOverload = false,
+    allowRecoveryPass = false,
+    maxKeyRoundsOverride,
+    fallbackMode = "extract",
+    allowServerFallback = false,
+    validateResponse,
     models,
     keyPool,
     startKeyOffset,
@@ -322,7 +351,9 @@ async function callGeminiWithFailover(opts: {
   } = opts;
 
   const contents = [{ parts }];
-  const maxKeyRounds = Math.min(keyPool.length, 5);
+  const maxKeyRounds = maxKeyRoundsOverride
+    ? Math.min(keyPool.length, maxKeyRoundsOverride)
+    : Math.min(keyPool.length, 5);
   const badKeyIndices = new Set<number>();
   const triedModelKeyPairs = new Set<string>();
   const initialHealthyKeyCount = selectCandidateKeyPool(
@@ -354,33 +385,63 @@ async function callGeminiWithFailover(opts: {
       onKeyTried,
     } = laneOpts;
 
-    for (let keyRound = 0; keyRound < maxLaneKeyRounds; keyRound++) {
-      if (globalWon || laneSignal.aborted) {
-        throw new Error("LANE_ABORTED");
+    for (let recoveryPass = 0; recoveryPass < (allowMultiPass && allowRecoveryPass ? 3 : 1); recoveryPass++) {
+      let passSawTransient = false;
+      let passSawKeyAuthOrRateLimit = false;
+      let allowedModelsThisPass = laneModels;
+
+      if (recoveryPass > 0) {
+        if (globalWon || laneSignal.aborted) {
+          throw new Error("LANE_ABORTED");
+        }
+        const hasValidKey = keyPool.some((k) => !badKeyIndices.has(k.keyIndex));
+        const topRecoveryModels = hasValidKey
+          ? orderOcrModels(laneModels, {
+              deadModels: sharedState.deadModels,
+              overloadedModels: sharedState.overloadedModels,
+              quotaExhaustedModels: sharedState.quotaExhaustedModels,
+              preferredModel: sharedState.lastWinningModel,
+            })
+              .filter((m) => !sharedState.quotaExhaustedModels.has(m))
+              .slice(0, 6)
+          : [];
+        if (topRecoveryModels.length === 0) break;
+        allowedModelsThisPass = topRecoveryModels;
+        // Clear pair tracking for non-rate-limited keys of top models after short transient backoff
+        for (const m of topRecoveryModels) {
+          const rateSet = sharedState.rateLimitedKeysByModel.get(m);
+          for (const k of keyPool) {
+            if (!rateSet?.has(k.keyIndex)) {
+              triedModelKeyPairs.delete(`${m}:${k.keyIndex}`);
+            }
+          }
+          sharedState.overloadedModels.delete(m);
+        }
+        onStage?.("Retrying busy AI models…");
+        await new Promise((r) => setTimeout(r, recoveryPass === 1 ? 2000 : 3500));
+        if (globalWon || laneSignal.aborted) {
+          throw new Error("LANE_ABORTED");
+        }
       }
 
-      const allowCooledFallback =
-        keyRound > 0 && initialHealthyKeyCount > 0 && keyRound >= initialHealthyKeyCount;
-
-      let shouldRotateKey = false;
-      let sawTransient = false;
-      let sawKeyAuthOrRateLimit = false;
-      const maxPasses = allowMultiPass && keyPool.length <= 1 ? 2 : 1;
-
-      for (let pass = 0; pass < maxPasses; pass++) {
-        if (pass > 0) {
-          onStage?.("Analyzing screenshots…");
-          await new Promise((r) => setTimeout(r, 1500 * pass));
+      for (let keyRound = 0; keyRound < maxLaneKeyRounds; keyRound++) {
+        if (globalWon || laneSignal.aborted) {
+          throw new Error("LANE_ABORTED");
         }
 
-        const orderedModels = [
-          ...laneModels.filter(
-            (m) => !sharedState.deadModels.has(m) && !sharedState.overloadedModels.has(m),
-          ),
-          ...laneModels.filter(
-            (m) => !sharedState.deadModels.has(m) && sharedState.overloadedModels.has(m),
-          ),
-        ];
+        const allowCooledFallback =
+          recoveryPass > 0 ||
+          (keyRound > 0 && initialHealthyKeyCount > 0 && keyRound >= initialHealthyKeyCount);
+
+        let shouldRotateKey = false;
+        let sawTransient = false;
+        let sawKeyAuthOrRateLimit = false;
+        const orderedModels = orderOcrModels(allowedModelsThisPass, {
+          deadModels: sharedState.deadModels,
+          overloadedModels: sharedState.overloadedModels,
+          quotaExhaustedModels: sharedState.quotaExhaustedModels,
+          preferredModel: sharedState.lastWinningModel,
+        });
 
         for (let modelIdx = 0; modelIdx < orderedModels.length; modelIdx++) {
           if (globalWon || laneSignal.aborted) {
@@ -398,13 +459,17 @@ async function callGeminiWithFailover(opts: {
               })()
             : selectCandidateKeyPool(keyPool, badKeyIndices, sharedState.cooledKeyIndices);
 
-          // Alternate across healthy API keys and avoid repeating identical failed (model, key) pairs
+          // Alternate across healthy API keys and skip (model, key) pairs already tried or 429 rate-limited in this scan
+          const rateLimitedSet = sharedState.rateLimitedKeysByModel.get(model);
+          const isKeyEligible = (k: OcrKeyEntry) =>
+            !triedModelKeyPairs.has(`${model}:${k.keyIndex}`) &&
+            !rateLimitedSet?.has(k.keyIndex);
           const rotatedCandidate =
             candidatePool[(keyOffset + keyRound + modelIdx) % candidatePool.length];
-          const untriedCandidate = !triedModelKeyPairs.has(`${model}:${rotatedCandidate.keyIndex}`)
+          const untriedCandidate = isKeyEligible(rotatedCandidate)
             ? rotatedCandidate
-            : candidatePool.find((k) => !triedModelKeyPairs.has(`${model}:${k.keyIndex}`));
-          if (!untriedCandidate && !(allowMultiPass && keyPool.length <= 1 && pass > 0)) {
+            : candidatePool.find(isKeyEligible);
+          if (!untriedCandidate) {
             continue;
           }
           const activeKey = untriedCandidate ?? rotatedCandidate;
@@ -432,13 +497,14 @@ async function callGeminiWithFailover(opts: {
 
             const requestedThinking =
               typeof thinkingLevel === "function" ? thinkingLevel(model) : thinkingLevel;
-            const effectiveThinking = sharedState.plainOnlyModels.has(model)
-              ? null
-              : requestedThinking === "MEDIUM" && sharedState.downToLowModels.has(model)
-                ? "LOW"
-                : requestedThinking === "MINIMAL" && sharedState.noMinimalModels.has(model)
+            const effectiveThinking =
+              !supportsThinkingLevelConfig(model) || sharedState.plainOnlyModels.has(model)
+                ? null
+                : requestedThinking === "MEDIUM" && sharedState.downToLowModels.has(model)
                   ? "LOW"
-                  : requestedThinking;
+                  : requestedThinking === "MINIMAL" && sharedState.noMinimalModels.has(model)
+                    ? "LOW"
+                    : requestedThinking;
             const skipJsonMime = sharedState.noJsonMimeModels.has(model);
             const generationConfig: Record<string, unknown> = {
               temperature: 0,
@@ -463,17 +529,14 @@ async function callGeminiWithFailover(opts: {
                 body: bodyToSend,
                 signal: controller.signal,
               });
-              window.clearTimeout(timeoutId);
-              laneSignal.removeEventListener("abort", onLaneAbort);
 
               if (globalWon || laneSignal.aborted) {
                 throw new Error("LANE_ABORTED");
               }
 
-              const attemptDuration = Date.now() - attemptStart;
-
               if (res.ok) {
                 const geminiResult = (await res.json()) as Record<string, unknown>;
+                const attemptDuration = Date.now() - attemptStart;
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const candidate = (geminiResult as any)?.candidates?.[0];
                 const finishReason: string | undefined = candidate?.finishReason;
@@ -525,6 +588,28 @@ async function callGeminiWithFailover(opts: {
                   throw new Error(`No response text from Gemini (finishReason=${finishReason ?? "unknown"})`);
                 }
 
+                if (validateResponse) {
+                  try {
+                    validateResponse(textContent);
+                  } catch (validationErr) {
+                    const mappedValidation = mapOcrException(validationErr, "parse", false);
+                    lastTransientError = mappedValidation.rawMessage;
+                    attempts.push({
+                      model,
+                      attempt: attemptNum,
+                      keyIndex: activeKey.keyIndex,
+                      keyHint: activeKey.keyHint,
+                      httpStatus: res.status,
+                      errorCode: mappedValidation.errorCode,
+                      message: `${label}: ${mappedValidation.rawMessage}`,
+                      durationMs: attemptDuration,
+                    });
+                    sawTransient = true;
+                    break;
+                  }
+                }
+
+                sharedState.lastWinningModel = model;
                 sharedState.overloadedModels.delete(model);
                 onModelRecovered?.(model);
 
@@ -542,6 +627,7 @@ async function callGeminiWithFailover(opts: {
               }
 
               const errBody = await res.text();
+              const attemptDuration = Date.now() - attemptStart;
               const mapped = mapGeminiHttpError(res.status, errBody);
               attempts.push({
                 model,
@@ -661,12 +747,16 @@ async function callGeminiWithFailover(opts: {
               }
 
               if (mapped.errorCode === "RATE_LIMITED") {
-                const isModelOnlyQuota = /limit:\s*0|PerDay/i.test(mapped.message);
-                if (!isModelOnlyQuota) {
-                  sharedState.cooledKeyIndices.add(activeKey.keyIndex);
-                  onKeyCooldown?.(activeKey.keyIndex, mapped.errorCode);
+                const rateSet = sharedState.rateLimitedKeysByModel.get(model) ?? new Set<number>();
+                rateSet.add(activeKey.keyIndex);
+                sharedState.rateLimitedKeysByModel.set(model, rateSet);
+
+                // Only demote a model across workers after ALL keys in the pool hit 429 (single-key 429 still lets other keys try)
+                if (rateSet.size >= keyPool.length) {
+                  sharedState.quotaExhaustedModels.add(model);
                 }
-                sawKeyAuthOrRateLimit = true;
+                sawTransient = true;
+                break;
               }
 
               if (mapped.rotateKey && !mapped.skipModel) {
@@ -677,7 +767,7 @@ async function callGeminiWithFailover(opts: {
 
               if (mapped.retrySameModel || mapped.skipModel) {
                 sawTransient = true;
-                if (mapped.rotateKey) shouldRotateKey = true;
+                if (mapped.rotateKey && !mapped.skipModel) shouldRotateKey = true;
                 break;
               }
 
@@ -739,17 +829,24 @@ async function callGeminiWithFailover(opts: {
               }
               sawTransient = true;
               break;
+            } finally {
+              window.clearTimeout(timeoutId);
+              laneSignal.removeEventListener("abort", onLaneAbort);
             }
           }
 
           if (shouldRotateKey) break;
         }
 
-        if (shouldRotateKey || !sawTransient) break;
+        if (sawTransient) passSawTransient = true;
+        if (sawKeyAuthOrRateLimit) passSawKeyAuthOrRateLimit = true;
+
+        if (!shouldRotateKey && !sawTransient) break;
+        if (preferSingleSweepOnOverload && !sawKeyAuthOrRateLimit) break;
       }
 
-      if (!shouldRotateKey && !sawTransient) break;
-      if (preferSingleSweepOnOverload && !sawKeyAuthOrRateLimit) break;
+      if (!passSawTransient && !passSawKeyAuthOrRateLimit) break;
+      if (preferSingleSweepOnOverload && !passSawKeyAuthOrRateLimit) break;
     }
 
     throw new Error(
@@ -759,162 +856,234 @@ async function callGeminiWithFailover(opts: {
     );
   };
 
-  const initialOrderedModels = [
-    ...models.filter((m) => !sharedState.deadModels.has(m) && !sharedState.overloadedModels.has(m)),
-    ...models.filter((m) => !sharedState.deadModels.has(m) && sharedState.overloadedModels.has(m)),
-  ];
+  const initialOrderedModels = orderOcrModels(models, {
+    deadModels: sharedState.deadModels,
+    overloadedModels: sharedState.overloadedModels,
+    quotaExhaustedModels: sharedState.quotaExhaustedModels,
+    preferredModel: sharedState.lastWinningModel,
+  });
+  const effectiveFallbackCapMs = resolveFallbackTimeoutCapMs(timeoutMs, fallbackTimeoutCapMs);
 
-  // When enabled (e.g. direct single-call), hedge after `hedgeAfterMs` onto backup models + second API key
-  if (
-    hedgeAfterMs &&
-    hedgeAfterMs > 0 &&
-    keyPool.length >= 2 &&
-    initialOrderedModels.length >= 2
-  ) {
-    const primaryModel = initialOrderedModels[0];
-    const backupModels = initialOrderedModels.slice(1);
-    const primaryCtrl = new AbortController();
-    const backupCtrl = new AbortController();
-    let backupStarted = false;
-    let backupPromise: Promise<GeminiCallResult> | null = null;
-    let primaryAttemptKeyIndex = keyPool[startKeyOffset % keyPool.length]?.keyIndex;
-    let primaryStalledBeyondHedge = false;
+  const runGeminiDirect = async (): Promise<GeminiCallResult> => {
+    // When enabled (e.g. direct single-call), hedge after `hedgeAfterMs` onto backup models + second API key
+    if (
+      hedgeAfterMs &&
+      hedgeAfterMs > 0 &&
+      keyPool.length >= 2 &&
+      initialOrderedModels.length >= 2
+    ) {
+      const primaryModel = initialOrderedModels[0];
+      const backupModels = initialOrderedModels.slice(1);
+      const primaryCtrl = new AbortController();
+      const backupCtrl = new AbortController();
+      let backupStarted = false;
+      let backupPromise: Promise<GeminiCallResult> | null = null;
+      let primaryAttemptKeyIndex = keyPool[startKeyOffset % keyPool.length]?.keyIndex;
+      let primaryStalledBeyondHedge = false;
 
-    const hedgeModels = hedgeRetryPrimaryFirst
-      ? [primaryModel, ...backupModels]
-      : [...backupModels, primaryModel];
+      const hedgeModels = hedgeRetryPrimaryFirst
+        ? [primaryModel, ...backupModels]
+        : [...backupModels, primaryModel];
 
-    const ensureBackupStarted = (viaTimer: boolean): Promise<GeminiCallResult> => {
-      if (!backupPromise) {
-        backupStarted = true;
-        if (viaTimer) {
-          primaryStalledBeyondHedge = true;
-          onStage?.("Analyzing screenshots…");
-          onEvent?.("hedge_started", {
-            afterMs: hedgeAfterMs,
-            primaryModel,
-            backupModel: hedgeModels[0],
-            backupKeyIndex: keyPool[(startKeyOffset + 1) % keyPool.length]?.keyIndex,
+      const ensureBackupStarted = (viaTimer: boolean): Promise<GeminiCallResult> => {
+        if (!backupPromise) {
+          backupStarted = true;
+          if (viaTimer) {
+            primaryStalledBeyondHedge = true;
+            onStage?.("Analyzing screenshots…");
+            onEvent?.("hedge_started", {
+              afterMs: hedgeAfterMs,
+              primaryModel,
+              backupModel: hedgeModels[0],
+              backupKeyIndex: keyPool[(startKeyOffset + 1) % keyPool.length]?.keyIndex,
+            });
+          }
+          backupPromise = executeModelList({
+            laneModels: hedgeModels,
+            keyOffset: (startKeyOffset + 1) % keyPool.length,
+            laneSignal: backupCtrl.signal,
+            fallbackTimeoutCapMs: effectiveFallbackCapMs,
+            maxLaneKeyRounds: maxKeyRounds,
+            allowMultiPass: true,
+            markFallbackUi: true,
           });
         }
-        backupPromise = executeModelList({
-          laneModels: hedgeModels,
-          keyOffset: (startKeyOffset + 1) % keyPool.length,
-          laneSignal: backupCtrl.signal,
-          fallbackTimeoutCapMs: timeoutMs <= 45_000 ? 22_000 : timeoutMs <= 90_000 ? 35_000 : 50_000,
-          maxLaneKeyRounds: maxKeyRounds,
-          allowMultiPass: true,
-          markFallbackUi: true,
-        });
-      }
-      return backupPromise;
-    };
+        return backupPromise;
+      };
 
-    let hedgeTimerId: number | undefined;
-    try {
-      return await new Promise<GeminiCallResult>((resolve, reject) => {
-        let primaryDone = false;
-        let primaryErr: unknown = null;
-        let backupDone = false;
+      let hedgeTimerId: number | undefined;
+      try {
+        return await new Promise<GeminiCallResult>((resolve, reject) => {
+          let primaryDone = false;
+          let primaryErr: unknown = null;
+          let backupDone = false;
 
-        const isFatalStop = (err: unknown) =>
-          err instanceof Error && /OFFLINE|SAFETY_BLOCKED/i.test(err.message);
+          const isFatalStop = (err: unknown) =>
+            err instanceof Error && /OFFLINE|SAFETY_BLOCKED/i.test(err.message);
 
-        const finishWin = (res: GeminiCallResult, winner: "primary" | "backup") => {
-          if (globalWon) return;
-          globalWon = true;
-          if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
-          if (winner === "primary") {
-            backupCtrl.abort();
-          } else {
-            primaryCtrl.abort();
-            if (
-              primaryStalledBeyondHedge &&
-              res.usedModel === primaryModel &&
-              primaryAttemptKeyIndex !== undefined &&
-              primaryAttemptKeyIndex !== res.usedKey.keyIndex
-            ) {
-              sharedState.cooledKeyIndices.add(primaryAttemptKeyIndex);
-              onKeyCooldown?.(primaryAttemptKeyIndex, "HEDGE_STALL");
+          const finishWin = (res: GeminiCallResult, winner: "primary" | "backup") => {
+            if (globalWon) return;
+            globalWon = true;
+            if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
+            if (winner === "primary") {
+              backupCtrl.abort();
+            } else {
+              primaryCtrl.abort();
+              if (
+                primaryStalledBeyondHedge &&
+                res.usedModel === primaryModel &&
+                primaryAttemptKeyIndex !== undefined &&
+                primaryAttemptKeyIndex !== res.usedKey.keyIndex
+              ) {
+                sharedState.cooledKeyIndices.add(primaryAttemptKeyIndex);
+                onKeyCooldown?.(primaryAttemptKeyIndex, "HEDGE_STALL");
+              }
             }
-          }
-          onKeyUsed?.(res.usedKey.keyIndex);
-          resolve(res);
-        };
+            if (res.usedKey.keyIndex > 0) onKeyUsed?.(res.usedKey.keyIndex);
+            resolve(res);
+          };
 
-        const primaryPromise = executeModelList({
-          laneModels: [primaryModel],
-          keyOffset: startKeyOffset,
-          laneSignal: primaryCtrl.signal,
-          fallbackTimeoutCapMs: Math.min(timeoutMs, 50_000),
-          maxLaneKeyRounds: 1,
-          allowMultiPass: false,
-          markFallbackUi: false,
-          onKeyTried: (ki) => {
-            primaryAttemptKeyIndex = ki;
-          },
-        });
+          const primaryPromise = executeModelList({
+            laneModels: [primaryModel],
+            keyOffset: startKeyOffset,
+            laneSignal: primaryCtrl.signal,
+            fallbackTimeoutCapMs: Math.min(timeoutMs, 50_000),
+            maxLaneKeyRounds: 1,
+            allowMultiPass: false,
+            markFallbackUi: false,
+            onKeyTried: (ki) => {
+              primaryAttemptKeyIndex = ki;
+            },
+          });
 
-        const attachBackupHandlers = (p: Promise<GeminiCallResult>) => {
-          p.then(
-            (res) => finishWin(res, "backup"),
+          const attachBackupHandlers = (p: Promise<GeminiCallResult>) => {
+            p.then(
+              (res) => finishWin(res, "backup"),
+              (err) => {
+                backupDone = true;
+                if (globalWon) return;
+                if (isFatalStop(err)) {
+                  globalWon = true;
+                  primaryCtrl.abort();
+                  reject(err);
+                  return;
+                }
+                if (primaryDone) reject(err ?? primaryErr);
+              },
+            );
+          };
+
+          hedgeTimerId = window.setTimeout(() => {
+            if (globalWon || primaryDone) return;
+            attachBackupHandlers(ensureBackupStarted(true));
+          }, hedgeAfterMs);
+
+          primaryPromise.then(
+            (res) => finishWin(res, "primary"),
             (err) => {
-              backupDone = true;
+              primaryDone = true;
+              primaryErr = err;
               if (globalWon) return;
+              if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
               if (isFatalStop(err)) {
                 globalWon = true;
-                primaryCtrl.abort();
+                backupCtrl.abort();
                 reject(err);
                 return;
               }
-              if (primaryDone) reject(err ?? primaryErr);
+              if (!backupStarted) {
+                attachBackupHandlers(ensureBackupStarted(false));
+              } else if (backupDone) {
+                reject(err);
+              }
             },
           );
-        };
+        });
+      } finally {
+        if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
+      }
+    }
 
-        hedgeTimerId = window.setTimeout(() => {
-          if (globalWon || primaryDone) return;
-          attachBackupHandlers(ensureBackupStarted(true));
-        }, hedgeAfterMs);
+    const soleCtrl = new AbortController();
+    const soleRes = await executeModelList({
+      laneModels: models,
+      keyOffset: startKeyOffset,
+      laneSignal: soleCtrl.signal,
+      fallbackTimeoutCapMs: effectiveFallbackCapMs,
+      maxLaneKeyRounds: maxKeyRounds,
+      allowMultiPass: true,
+      markFallbackUi: false,
+    });
+    if (soleRes.usedKey.keyIndex > 0) onKeyUsed?.(soleRes.usedKey.keyIndex);
+    return soleRes;
+  };
 
-        primaryPromise.then(
-          (res) => finishWin(res, "primary"),
-          (err) => {
-            primaryDone = true;
-            primaryErr = err;
-            if (globalWon) return;
-            if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
-            if (isFatalStop(err)) {
-              globalWon = true;
-              backupCtrl.abort();
-              reject(err);
-              return;
-            }
-            if (!backupStarted) {
-              attachBackupHandlers(ensureBackupStarted(false));
-            } else if (backupDone) {
-              reject(err);
-            }
-          },
-        );
+  try {
+    return await runGeminiDirect();
+  } catch (geminiErr) {
+    const errMsg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
+    const isAbortOrFatal =
+      /OFFLINE|SAFETY_BLOCKED|API key/i.test(errMsg) || errMsg === "LANE_ABORTED";
+    const estimatedBytes = estimateServerFallbackBytes(parts);
+    if (isAbortOrFatal || !allowServerFallback || estimatedBytes > MAX_SERVER_FALLBACK_BYTES) {
+      throw geminiErr;
+    }
+
+    onStage?.("Switching to backup AI…");
+    onEvent?.("server_fallback_start", { label, mode: fallbackMode, estimatedBytes });
+
+    const fallbackController = new AbortController();
+    const fallbackTimeoutId = window.setTimeout(() => fallbackController.abort(), 95_000);
+    try {
+      const fbRes = await authFetch("/api/ocr/fallback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: fallbackController.signal,
+        body: JSON.stringify({
+          runId,
+          label,
+          mode: fallbackMode,
+          parts,
+          maxOutputTokens,
+        }),
       });
+      const fbPayload = (await fbRes.json()) as {
+        usedModel?: string;
+        provider?: string;
+        textContent?: string;
+        inputTokens?: number;
+        outputTokens?: number;
+        attempts?: OcrAttemptLog[];
+        error?: string;
+      };
+      if (Array.isArray(fbPayload.attempts)) {
+        attempts.push(...fbPayload.attempts);
+      }
+      if (!fbRes.ok || !fbPayload.textContent || !fbPayload.usedModel) {
+        throw new Error(fbPayload.error || `Backup AI failed (${fbRes.status})`);
+      }
+      validateResponse?.(fbPayload.textContent);
+      onEvent?.("server_fallback_won", {
+        label,
+        provider: fbPayload.provider,
+        usedModel: fbPayload.usedModel,
+      });
+      return {
+        usedModel: fbPayload.usedModel,
+        usedKey: { key: "", keyIndex: 0, rawKeyIndex: -1, keyHint: fbPayload.provider || "fallback" },
+        textContent: fbPayload.textContent,
+        inputTokens: fbPayload.inputTokens ?? 0,
+        outputTokens: fbPayload.outputTokens ?? 0,
+        thoughtsTokens: 0,
+      };
+    } catch (fbErr) {
+      const fbMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
+      onEvent?.("server_fallback_failed", { label, error: fbMsg });
+      throw geminiErr;
     } finally {
-      if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
+      window.clearTimeout(fallbackTimeoutId);
     }
   }
-
-  const soleCtrl = new AbortController();
-  const soleRes = await executeModelList({
-    laneModels: models,
-    keyOffset: startKeyOffset,
-    laneSignal: soleCtrl.signal,
-    fallbackTimeoutCapMs: timeoutMs <= 45_000 ? 22_000 : timeoutMs <= 90_000 ? 35_000 : 50_000,
-    maxLaneKeyRounds: maxKeyRounds,
-    allowMultiPass: true,
-    markFallbackUi: false,
-  });
-  onKeyUsed?.(soleRes.usedKey.keyIndex);
-  return soleRes;
 }
 
 interface Props {
@@ -1523,17 +1692,19 @@ export default function CalculateScreen({
 
       const [currentConfig, initialPrepResult] = await Promise.all([configTask, initialPrepTask]);
       let { upfrontFullItems, thumbParts } = initialPrepResult;
-      const rawKeyPool: OcrKeyEntry[] =
-        currentConfig.keys && currentConfig.keys.length > 0
-          ? currentConfig.keys
-          : [
+      const hasServerFallback = Boolean(currentConfig.hasServerFallback);
+      const rawKeyPool: OcrKeyEntry[] = Array.isArray(currentConfig.keys)
+        ? currentConfig.keys.filter((k) => Boolean(k.key))
+        : currentConfig.key
+          ? [
               {
                 key: currentConfig.key,
                 keyIndex: currentConfig.keyIndex ?? 1,
                 rawKeyIndex: currentConfig.rawKeyIndex ?? 0,
                 keyHint: currentConfig.keyHint ?? "unknown",
               },
-            ];
+            ]
+          : [];
 
       const configNowMs = Date.now();
       keyRotationRef.current = mergeKeyRotationStates(
@@ -1551,8 +1722,8 @@ export default function CalculateScreen({
       );
       const keyPool = keyPlan.orderedKeys;
       const initialKeyOffset = 0;
-      activeKeyIndex = keyPool[0].keyIndex;
-      activeKeyHint = keyPool[0].keyHint;
+      activeKeyIndex = keyPool[0]?.keyIndex ?? 0;
+      activeKeyHint = keyPool[0]?.keyHint ?? (hasServerFallback ? "fallback" : "none");
       totalKeys = currentConfig.totalKeys ?? keyPool.length;
       firstModelName = currentConfig.models[0];
 
@@ -1642,6 +1813,7 @@ export default function CalculateScreen({
       const sharedState: SharedModelState = {
         deadModels: new Set<string>(),
         overloadedModels: activeOverloaded,
+        quotaExhaustedModels: new Set<string>(),
         noMinimalModels: new Set<string>(),
         downToLowModels: new Set<string>(),
         plainOnlyModels: new Set<string>(),
@@ -1649,6 +1821,7 @@ export default function CalculateScreen({
         cooledKeyIndices: new Set<number>(keyPlan.cooledKeyIndices),
         timedOutKeysByModel: new Map<string, Set<number>>(),
         overloadedKeysByModel: new Map<string, Set<number>>(),
+        rateLimitedKeysByModel: new Map<string, Set<number>>(),
       };
 
       const markModelOverload = (model: string) => {
@@ -1754,9 +1927,20 @@ export default function CalculateScreen({
             parts: groupingParts,
             thinkingLevel: (m) => resolveOcrThinkingLevel(m, "grouping"),
             maxOutputTokens: totalFiles > 40 ? 4096 : 2048,
-            timeoutMs: totalFiles > 50 ? 45_000 : 30_000,
-            hedgeAfterMs: 8_000,
+            timeoutMs: totalFiles > 50 ? 42_000 : 30_000,
+            fallbackTimeoutCapMs: totalFiles > 50 ? 35_000 : 24_000,
+            hedgeAfterMs: 12_000,
             hedgeRetryPrimaryFirst: true,
+            allowRecoveryPass: false,
+            maxKeyRoundsOverride: 1,
+            fallbackMode: "grouping",
+            allowServerFallback: hasServerFallback,
+            validateResponse: (txt) => {
+              const g = parseGeminiJson<{ matches?: unknown }>(txt);
+              if (!validateMatchGroups(g.parsed?.matches, totalFiles)) {
+                throw new Error("INVALID_JSON_SCHEMA: grouping returned invalid match ranges");
+              }
+            },
             models: currentConfig.models,
             keyPool,
             startKeyOffset: initialKeyOffset,
@@ -1821,7 +2005,8 @@ export default function CalculateScreen({
         const sizeList = upfrontFullItems
           ? upfrontFullItems.map((p) => p?.byteSize ?? 0)
           : new Array(totalFiles).fill(1);
-        const chunks = buildImageChunks(sizeList, 18, upfrontFullItems ? MAX_INLINE_BYTES : 18);
+        const chunkByteCap = hasServerFallback ? Math.min(MAX_INLINE_BYTES, 3_000_000) : MAX_INLINE_BYTES;
+        const chunks = buildImageChunks(sizeList, 9, upfrontFullItems ? chunkByteCap : 9);
         chunks.forEach((chunkIndices, cIdx) => {
           workUnits.push({
             label: `B${cIdx + 1}`,
@@ -1839,7 +2024,8 @@ export default function CalculateScreen({
             : "Extracting scores…",
         );
         const unitOutputs: RawGeminiOutput[][] = Array.from({ length: workUnits.length }, () => []);
-        const concurrency = Math.min(workUnits.length, keyPool.length >= 2 ? 4 : 2);
+        // Match active upload workers to key pool capacity (2 keys -> 2 workers) so mobile clients do not starve sockets
+        const concurrency = Math.min(workUnits.length, keyPool.length >= 2 ? Math.min(keyPool.length, 3) : 1);
         let cursor = 0;
         let completedUnits = 0;
 
@@ -1886,15 +2072,25 @@ export default function CalculateScreen({
                 ...localIndices.map((k) => unitParts[k].fullPart),
               ];
 
-              const unitSpread = keyPlan.healthyCount > 0 ? keyPlan.healthyCount : keyPool.length;
+              const unitSpread = keyPlan.healthyCount > 0 ? keyPlan.healthyCount : Math.max(keyPool.length, 1);
               const res = await callGeminiWithFailover({
                 runId,
                 label: subLabel,
                 parts: matchParts,
                 thinkingLevel: (m) => resolveOcrThinkingLevel(m, "extract"),
                 maxOutputTokens: 65536,
-                timeoutMs: useSinglePrompt ? 35_000 : 75_000,
-                hedgeAfterMs: useSinglePrompt ? 12_500 : undefined,
+                timeoutMs: useSinglePrompt ? 55_000 : 85_000,
+                fallbackTimeoutCapMs: useSinglePrompt ? 42_000 : 60_000,
+                hedgeAfterMs: workUnits.length <= 2 ? (useSinglePrompt ? 16_000 : 24_000) : undefined,
+                allowRecoveryPass: true,
+                fallbackMode: "extract",
+                allowServerFallback: hasServerFallback,
+                validateResponse: (txt) => {
+                  const p = parseGeminiJson<RawGeminiOutput>(txt);
+                  if (!p.parsed || !Array.isArray(p.parsed.groups)) {
+                    throw new Error(`INVALID_JSON_SCHEMA: ${subLabel} missing 'groups' array`);
+                  }
+                },
                 models: currentConfig.models,
                 keyPool,
                 startKeyOffset: (initialKeyOffset + idx) % unitSpread,
@@ -1967,9 +2163,19 @@ export default function CalculateScreen({
             parts: [{ text: directPrompt }, ...directEntries.map((p) => p.fullPart)],
             thinkingLevel: (m) => resolveOcrThinkingLevel(m, "extract"),
             maxOutputTokens: 65536,
-            timeoutMs: directEntries.length <= 8 ? 40_000 : 85_000,
+            timeoutMs: directEntries.length <= 8 ? 55_000 : 90_000,
+            fallbackTimeoutCapMs: directEntries.length <= 8 ? 42_000 : 65_000,
             hedgeAfterMs: directEntries.length <= 8 ? 16_000 : 25_000,
             preferSingleSweepOnOverload: directEntries.length > 8,
+            allowRecoveryPass: true,
+            fallbackMode: "extract",
+            allowServerFallback: hasServerFallback,
+            validateResponse: (txt) => {
+              const p = parseGeminiJson<RawGeminiOutput>(txt);
+              if (!p.parsed || !Array.isArray(p.parsed.groups)) {
+                throw new Error("INVALID_JSON_SCHEMA: missing 'groups' array");
+              }
+            },
             models: currentConfig.models,
             keyPool,
             startKeyOffset: initialKeyOffset,
@@ -2015,10 +2221,11 @@ export default function CalculateScreen({
           if (isHardAbort) throw directErr;
 
           // Automatic smaller-batch fallback so heavy multi-match payloads still succeed when single calls fail
+          const recoveryByteCap = hasServerFallback ? Math.min(MAX_INLINE_BYTES, 3_000_000) : MAX_INLINE_BYTES;
           const recoveryChunks = buildImageChunks(
             directEntries.map((p) => p.byteSize),
             8,
-            MAX_INLINE_BYTES,
+            recoveryByteCap,
           );
           recordDevEvent("direct_chunk_recovery", {
             chunkCount: recoveryChunks.length,
@@ -2031,6 +2238,7 @@ export default function CalculateScreen({
           const recoveryState: SharedModelState = {
             deadModels: sharedState.deadModels,
             overloadedModels: new Set<string>(),
+            quotaExhaustedModels: sharedState.quotaExhaustedModels,
             noMinimalModels: sharedState.noMinimalModels,
             downToLowModels: sharedState.downToLowModels,
             plainOnlyModels: sharedState.plainOnlyModels,
@@ -2038,6 +2246,7 @@ export default function CalculateScreen({
             cooledKeyIndices: new Set<number>(),
             timedOutKeysByModel: new Map<string, Set<number>>(),
             overloadedKeysByModel: new Map<string, Set<number>>(),
+            rateLimitedKeysByModel: sharedState.rateLimitedKeysByModel,
           };
 
           const chunkOutputs: RawGeminiOutput[] = new Array(recoveryChunks.length);
@@ -2060,11 +2269,21 @@ export default function CalculateScreen({
                 parts: chunkParts,
                 thinkingLevel: (m) => resolveOcrThinkingLevel(m, "extract"),
                 maxOutputTokens: 65536,
-                timeoutMs: 45_000,
+                timeoutMs: 65_000,
+                fallbackTimeoutCapMs: 45_000,
                 preferSingleSweepOnOverload: true,
+                allowRecoveryPass: true,
+                fallbackMode: "extract",
+                allowServerFallback: hasServerFallback,
+                validateResponse: (txt) => {
+                  const p = parseGeminiJson<RawGeminiOutput>(txt);
+                  if (!p.parsed || !Array.isArray(p.parsed.groups)) {
+                    throw new Error(`INVALID_JSON_SCHEMA: R${cIdx + 1} missing 'groups' array`);
+                  }
+                },
                 models: currentConfig.models,
                 keyPool,
-                startKeyOffset: (initialKeyOffset + cIdx) % keyPool.length,
+                startKeyOffset: keyPool.length > 0 ? (initialKeyOffset + cIdx) % keyPool.length : 0,
                 sharedState: recoveryState,
                 attempts,
                 onEvent: recordDevEvent,
@@ -2246,8 +2465,18 @@ export default function CalculateScreen({
       const durationMs = Date.now() - startTime;
       const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
       const mapped = mapOcrException(err, stage, isOffline);
+      const keepTerminalErrorCode = new Set<OcrErrorCode>([
+        "OFFLINE",
+        "SAFETY_BLOCKED",
+        "JSON_PARSE_FAILED",
+        "INVALID_JSON_SCHEMA",
+        "EMPTY_RESPONSE",
+        "PAYLOAD_TOO_LARGE",
+        "INVALID_API_KEY",
+        "PERMISSION_DENIED",
+      ]);
       const errorCode =
-        stage === "gemini" && attempts.length > 0 && mapped.errorCode !== "OFFLINE"
+        stage === "gemini" && attempts.length > 0 && !keepTerminalErrorCode.has(mapped.errorCode)
           ? summarizeAttemptErrorCode(attempts)
           : mapped.errorCode;
       const friendlyMessage = getFriendlyOcrMessage(errorCode, mapped.rawMessage);

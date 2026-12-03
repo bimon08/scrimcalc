@@ -17,6 +17,45 @@ export interface RawGeminiOutput {
   groups: RawGeminiGroup[];
 }
 
+/** Scan text for complete top-level balanced `{ ... }` JSON object candidates. */
+export function extractBalancedJsonObjects(text: string): string[] {
+  const candidates: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escape = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === "\\" && inString) {
+      escape = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}" && depth > 0) {
+      depth--;
+      if (depth === 0 && start !== -1) {
+        candidates.push(text.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+
+  return candidates;
+}
+
 /** Extract JSON from Gemini response text (supports plain JSON and ```json fences). */
 export function extractJsonFromText(text: string): string {
   const fenced = text.match(/```(?:json)?\s*\n?([\s\S]*?)```/);
@@ -86,7 +125,7 @@ export function repairTruncatedJson(jsonStr: string): string {
   return s;
 }
 
-/** Parse Gemini JSON text with automatic truncation repair fallback. */
+/** Parse Gemini JSON text with balanced-object & truncation repair fallbacks. */
 export function parseGeminiJson<T = RawGeminiOutput>(text: string): {
   parsed: T;
   jsonRepaired: boolean;
@@ -95,7 +134,38 @@ export function parseGeminiJson<T = RawGeminiOutput>(text: string): {
   try {
     return { parsed: JSON.parse(jsonStr) as T, jsonRepaired: false };
   } catch {
-    const repaired = repairTruncatedJson(jsonStr);
+    // 1. Recover when valid JSON is followed by trailing prose/second object ("after JSON at position ...")
+    const balancedCandidates = [
+      ...extractBalancedJsonObjects(jsonStr),
+      ...extractBalancedJsonObjects(text),
+    ];
+    let firstValidParsed: T | null = null;
+    for (const candidate of balancedCandidates) {
+      for (const rawAttempt of [candidate, candidate.replace(/,\s*([\]}])/g, "$1")]) {
+        try {
+          const obj = JSON.parse(rawAttempt) as T;
+          if (
+            obj &&
+            typeof obj === "object" &&
+            ("groups" in (obj as Record<string, unknown>) ||
+              "matches" in (obj as Record<string, unknown>))
+          ) {
+            return { parsed: obj, jsonRepaired: true };
+          }
+          if (firstValidParsed === null) firstValidParsed = obj;
+        } catch {
+          /* continue trying remaining candidates */
+        }
+      }
+    }
+    if (firstValidParsed !== null) {
+      return { parsed: firstValidParsed, jsonRepaired: true };
+    }
+
+    // 2. Fallback: repair truncated/incomplete JSON starting from the first object opener
+    const firstBrace = jsonStr.indexOf("{");
+    const repairSource = firstBrace >= 0 ? jsonStr.slice(firstBrace) : jsonStr;
+    const repaired = repairTruncatedJson(repairSource);
     return { parsed: JSON.parse(repaired) as T, jsonRepaired: true };
   }
 }

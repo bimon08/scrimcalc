@@ -10,8 +10,11 @@ import {
   getKeyHint,
   mapGeminiHttpError,
   mapOcrException,
+  orderOcrModels,
+  resolveFallbackTimeoutCapMs,
   resolveOcrThinkingLevel,
   summarizeAttemptErrorCode,
+  supportsThinkingLevelConfig,
   type OcrTrace,
 } from "./ocrDiagnostics";
 
@@ -162,11 +165,44 @@ describe("ocrDiagnostics", () => {
     assert.equal(OCR_MODELS[0], "gemini-3-flash-preview");
     assert.ok(OCR_MODELS.includes("gemini-3.1-flash-lite"));
     assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite", "extract"), "MEDIUM");
+    assert.equal(resolveOcrThinkingLevel("gemini-3.5-flash-lite", "extract"), "MEDIUM");
     assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite-preview", "extract"), "MEDIUM");
     assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite", "grouping"), "MEDIUM");
     assert.equal(resolveOcrThinkingLevel("gemini-3-flash-preview", "grouping"), "LOW");
     assert.equal(resolveOcrThinkingLevel("gemini-3-flash-preview", "extract"), "LOW");
-    assert.equal(resolveOcrThinkingLevel("gemini-3.8-flash", "grouping"), "MINIMAL");
+    assert.equal(resolveOcrThinkingLevel("gemini-3.8-flash", "grouping"), "LOW");
+    assert.equal(resolveOcrThinkingLevel("gemini-4-hydrogen", "grouping"), "LOW");
     assert.equal(resolveOcrThinkingLevel("gemini-4-hydrogen", "extract"), "LOW");
+    assert.equal(supportsThinkingLevelConfig("gemini-3.8-flash"), true);
+    assert.equal(supportsThinkingLevelConfig("gemini-3.5-flash-lite"), true);
+    assert.equal(supportsThinkingLevelConfig("gemini-2.5-flash"), false);
+  });
+
+  it("orders healthy models first and pushes quota-exhausted models behind overloaded ones", () => {
+    const ordered = orderOcrModels(OCR_MODELS, {
+      deadModels: new Set(["gemini-3.8-flash"]),
+      overloadedModels: new Set(["gemini-3.6-flash"]),
+      quotaExhaustedModels: new Set(["gemini-3-flash-preview"]),
+      preferredModel: "gemini-3.1-flash-lite-preview",
+    });
+    assert.equal(ordered[0], "gemini-3.1-flash-lite-preview");
+    assert.ok(!ordered.includes("gemini-3.8-flash"));
+    assert.equal(ordered[ordered.length - 2], "gemini-3.6-flash");
+    assert.equal(ordered[ordered.length - 1], "gemini-3-flash-preview");
+
+    const longQuotaErr = mapGeminiHttpError(
+      429,
+      JSON.stringify({
+        error: {
+          status: "RESOURCE_EXHAUSTED",
+          message: `${"You exceeded your current quota, please check your plan and billing details. ".repeat(5)}Quota metric: generate_content_free_tier_requests PerDay`,
+        },
+      }),
+    );
+    assert.equal(longQuotaErr.errorCode, "RATE_LIMITED");
+    assert.equal(longQuotaErr.isDailyOrModelQuota, true);
+
+    assert.ok(resolveFallbackTimeoutCapMs(55_000) >= 40_000);
+    assert.equal(resolveFallbackTimeoutCapMs(40_000, 35_000), 35_000);
   });
 });
