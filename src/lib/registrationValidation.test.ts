@@ -88,4 +88,35 @@ describe("registrationValidation", () => {
     assert.equal(keys.length, Object.keys(DEFAULT_FIELD_CONFIG).length);
     assert.deepEqual(new Set(keys), new Set(Object.keys(DEFAULT_FIELD_CONFIG)));
   });
+
+  it("validates WhatsApp numbers by digit count ignoring +91 and spaces", () => {
+    const base = {
+      state: "Assam",
+      teamName: "Team Alpha",
+      iglName: "AlphaIGL",
+      iglId: "5123456789",
+      email: "alpha@example.com",
+      player2Ign: "P2",
+      player2Id: "5111111111",
+      player3Ign: "P3",
+      player3Id: "5222222222",
+      player4Ign: "P4",
+      player4Id: "5333333333",
+      utrNumber: "123456789012",
+    };
+
+    const withSpacesAndPrefix = validateRegistrationFields(
+      { ...base, whatsapp: "+91 98765 43210" },
+      DEFAULT_FIELD_CONFIG,
+      "create",
+    );
+    assert.equal(withSpacesAndPrefix.ok, true);
+
+    const nineDigitsWithSpace = validateRegistrationFields(
+      { ...base, whatsapp: "98765 4321" },
+      DEFAULT_FIELD_CONFIG,
+      "create",
+    );
+    assert.equal(nineDigitsWithSpace.ok, false);
+  });
 });

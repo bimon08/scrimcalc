@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { X, ImageIcon, HelpCircle, UserPlus, Phone, Plus, Clipboard, Users, Trophy, Search, History, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Tournament, Team } from "@/lib/types";
+import { normalizePhoneKey } from "@/lib/phone";
 import type { PastTeam } from "@/lib/storage";
 
 interface AddForm { name: string; tags: string; phone: string; }
@@ -277,10 +278,12 @@ export default function AddTeamsScreen({
             {(() => {
               const q = teamSearch.trim().toLowerCase();
               const qDigits = teamSearch.replace(/\D/g, "");
+              const qPhone = normalizePhoneKey(teamSearch) || qDigits;
               const filtered = !q ? teams : teams.filter(t => {
                 if (t.name.toLowerCase().includes(q)) return true;
-                const ph = (t.phone ?? "").replace(/\D/g, "");
-                if (qDigits.length >= 3 && ph && (ph.includes(qDigits) || ph.endsWith(qDigits))) return true;
+                const phRaw = (t.phone ?? "").replace(/\D/g, "");
+                const phNorm = normalizePhoneKey(t.phone) || phRaw;
+                if (qPhone.length >= 3 && phNorm && (phNorm.includes(qPhone) || phNorm.endsWith(qPhone) || phRaw.includes(qDigits))) return true;
                 if (t.players?.some(p => p.toLowerCase().includes(q))) return true;
                 return false;
               });

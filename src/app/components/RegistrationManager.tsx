@@ -1,12 +1,20 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   X, Check, XCircle, Clock, MessageCircle, Copy, ChevronDown, ChevronUp,
   Image as ImageIcon, Undo2, Link2, ExternalLink, Settings, ClipboardList,
-  Send, Eye, EyeOff, Palette,
+  Send, Eye, EyeOff, AlertTriangle, RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/authFetch";
+import { Tournament } from "@/lib/types";
+import { normalizePhoneKey, toWhatsAppNumber } from "@/lib/phone";
+import {
+  compareRegistrationsByRecency,
+  pickLatestVerifiedByPhone,
+  SyncRegistrationRecord,
+  TeamSyncOutcome,
+} from "@/lib/registrationTeamSync";
 import { DEFAULT_FIELD_CONFIG, REGISTRATION_STEP_FIELDS } from "@/lib/registrationValidation";
 
 /* ═══════════════════════════ Types ═══════════════════════════ */
@@ -31,6 +39,15 @@ interface Registration {
   paymentProofUrl: string | null;
   status: "PENDING" | "VERIFIED" | "REJECTED";
   createdAt: string;
+  updatedAt?: string;
+}
+
+interface TournamentTeamSummary {
+  id: string;
+  name: string;
+  phone: string | null;
+  out: boolean;
+  registrationId: string | null;
 }
 
 interface Counts { total: number; pending: number; verified: number; rejected: number; }
@@ -61,6 +78,7 @@ interface PageSettings {
 interface Props {
   tournamentId: string;
   tournamentName: string;
+  onTournamentUpdated?: (tournament: Tournament) => void;
   onClose: () => void;
 }
 
@@ -94,17 +112,37 @@ type Tab = "submissions" | "settings" | "link";
 
 /* ═══════════════════════════ Component ═══════════════════════════ */
 
-export default function RegistrationManager({ tournamentId, tournamentName, onClose }: Props) {
+function toSyncRecord(reg: Registration): SyncRegistrationRecord {
+  return {
+    id: reg.id,
+    teamName: reg.teamName,
+    teamLogoUrl: reg.teamLogoUrl,
+    iglName: reg.iglName,
+    whatsapp: reg.whatsapp,
+    player2Ign: reg.player2Ign,
+    player3Ign: reg.player3Ign,
+    player4Ign: reg.player4Ign,
+    extraPlayers: reg.extraPlayers,
+    status: reg.status,
+    createdAt: reg.createdAt,
+    updatedAt: reg.updatedAt ?? reg.createdAt,
+  };
+}
+
+export default function RegistrationManager({ tournamentId, tournamentName, onTournamentUpdated, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("submissions");
 
   // ── Submissions state ──
   const [regs, setRegs] = useState<Registration[]>([]);
+  const [tournamentTeams, setTournamentTeams] = useState<TournamentTeamSummary[]>([]);
   const [counts, setCounts] = useState<Counts>({ total: 0, pending: 0, verified: 0, rejected: 0 });
   const [loadingRegs, setLoadingRegs] = useState(true);
   const [statusFilter, setStatusFilter] = useState<"PENDING" | "VERIFIED" | "REJECTED">("PENDING");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [updating, setUpdating] = useState<Set<string>>(new Set());
+  const [syncingAll, setSyncingAll] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const statusQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // ── Settings state ──
   const [page, setPage] = useState<PageSettings | null>(null);
@@ -118,6 +156,20 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
 
   /* ────────────────────── Data Fetching ────────────────────── */
 
+  const applyTournamentFromResponse = (t: Tournament | null | undefined) => {
+    if (!t) return;
+    setTournamentTeams(
+      (t.teams ?? []).map((tm) => ({
+        id: tm.id,
+        name: tm.name,
+        phone: tm.phone ?? null,
+        out: Boolean(tm.out),
+        registrationId: tm.registrationId ?? null,
+      })),
+    );
+    onTournamentUpdated?.(t);
+  };
+
   const fetchRegs = async () => {
     try {
       const res = await authFetch(`/api/tournament-registrations?tournamentId=${tournamentId}`);
@@ -125,6 +177,9 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
       const data = await res.json();
       setRegs(data.registrations ?? []);
       setCounts(data.counts ?? { total: 0, pending: 0, verified: 0, rejected: 0 });
+      if (Array.isArray(data.tournamentTeams)) {
+        setTournamentTeams(data.tournamentTeams);
+      }
     } catch { /* silent */ }
     setLoadingRegs(false);
   };
@@ -155,20 +210,88 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
 
   /* ────────────────────── Actions ────────────────────── */
 
-  const updateRegStatus = async (id: string, status: "VERIFIED" | "REJECTED" | "PENDING") => {
+  const updateRegStatus = (id: string, status: "VERIFIED" | "REJECTED" | "PENDING") => {
     setUpdating(prev => new Set(prev).add(id));
+    statusQueueRef.current = statusQueueRef.current
+      .then(async () => {
+        try {
+          const res = await authFetch("/api/tournament-registrations", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id, status }),
+          });
+          if (!res.ok) {
+            toast.error("Failed to update registration");
+            return;
+          }
+          const data = (await res.json()) as {
+            tournament?: Tournament | null;
+            teamSync?: Omit<TeamSyncOutcome, "teams"> | null;
+          };
+          applyTournamentFromResponse(data.tournament);
+
+          const sync = data.teamSync;
+          if (status === "VERIFIED") {
+            if (sync?.action === "kept_newer" && sync.winningTeamName) {
+              toast.success(`Verified — newer team "${sync.winningTeamName}" kept in team list`);
+            } else if (sync?.action === "replaced" && sync.replacedTeamName) {
+              toast.success(`Team verified & replaced "${sync.replacedTeamName}" (latest kept) ✅`);
+            } else if (sync?.action === "added" || sync?.action === "updated") {
+              toast.success("Team verified & added to tournament ✅");
+            } else {
+              toast.success("Team verified ✅");
+            }
+          } else if (status === "REJECTED") {
+            if (sync?.action === "fallback_to_other" && sync.winningTeamName) {
+              toast.success(`Rejected — "${sync.winningTeamName}" restored to team list`);
+            } else {
+              toast.success("Team rejected");
+            }
+          } else {
+            if (sync?.action === "fallback_to_other" && sync.winningTeamName) {
+              toast.success(`Moved to pending — "${sync.winningTeamName}" restored to team list`);
+            } else {
+              toast.success("Moved to pending");
+            }
+          }
+
+          await fetchRegs();
+        } catch {
+          toast.error("Failed");
+        } finally {
+          setUpdating(prev => { const n = new Set(prev); n.delete(id); return n; });
+        }
+      });
+  };
+
+  const syncAllVerified = async () => {
+    setSyncingAll(true);
     try {
       const res = await authFetch("/api/tournament-registrations", {
-        method: "PATCH",
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, status }),
+        body: JSON.stringify({ tournamentId }),
       });
-      if (res.ok) {
-        toast.success(status === "VERIFIED" ? "Team verified ✅" : status === "REJECTED" ? "Team rejected" : "Moved to pending");
-        await fetchRegs();
+      if (!res.ok) {
+        toast.error("Failed to sync team list");
+        return;
       }
-    } catch { toast.error("Failed"); }
-    setUpdating(prev => { const n = new Set(prev); n.delete(id); return n; });
+      const data = (await res.json()) as {
+        tournament?: Tournament | null;
+        teamSync?: Omit<TeamSyncOutcome, "teams"> | null;
+      };
+      applyTournamentFromResponse(data.tournament);
+      if (data.teamSync?.changed) {
+        toast.success("Verified teams synced to tournament ✅");
+      } else {
+        toast.success("Team list already up to date");
+      }
+      await fetchRegs();
+    } catch {
+      toast.error("Failed to sync");
+    } finally {
+      setSyncingAll(false);
+    }
   };
 
   const savePage = async () => {
@@ -217,8 +340,8 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
   };
 
   const openWhatsApp = (phone: string) => {
-    const d = phone.replace(/\D/g, "");
-    window.open(`https://wa.me/${d.startsWith("91") ? d : `91${d}`}`, "_blank");
+    const num = toWhatsAppNumber(phone);
+    if (num) window.open(`https://wa.me/${num}`, "_blank");
   };
 
   const shareWhatsApp = () => {
@@ -229,6 +352,52 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
   };
 
   const filtered = regs.filter(r => r.status === statusFilter);
+
+  const {
+    latestVerifiedByPhone,
+    latestActiveByPhone,
+    teamByRegId,
+    teamByPhone,
+    unsyncedVerifiedCount,
+  } = useMemo(() => {
+    const syncRecords = regs.map(toSyncRecord);
+    const verifiedMap = pickLatestVerifiedByPhone(syncRecords);
+    const activeMap = new Map<string, Registration>();
+    for (const r of regs) {
+      if (r.status === "REJECTED") continue;
+      const k = normalizePhoneKey(r.whatsapp);
+      if (!k) continue;
+      const cur = activeMap.get(k);
+      if (!cur || compareRegistrationsByRecency(toSyncRecord(r), toSyncRecord(cur)) > 0) {
+        activeMap.set(k, r);
+      }
+    }
+    const byRegId = new Map<string, TournamentTeamSummary>();
+    const byPhone = new Map<string, TournamentTeamSummary>();
+    for (const tm of tournamentTeams) {
+      if (tm.registrationId) byRegId.set(tm.registrationId, tm);
+      const pk = normalizePhoneKey(tm.phone);
+      if (pk && !byPhone.has(pk)) byPhone.set(pk, tm);
+    }
+
+    let unsynced = 0;
+    for (const r of regs) {
+      if (r.status !== "VERIFIED") continue;
+      const pk = normalizePhoneKey(r.whatsapp);
+      const winner = pk ? verifiedMap.get(pk) : undefined;
+      if (winner && winner.id !== r.id) continue;
+      const linked = byRegId.get(r.id);
+      if (!linked) unsynced++;
+    }
+
+    return {
+      latestVerifiedByPhone: verifiedMap,
+      latestActiveByPhone: activeMap,
+      teamByRegId: byRegId,
+      teamByPhone: byPhone,
+      unsyncedVerifiedCount: unsynced,
+    };
+  }, [regs, tournamentTeams]);
 
   /* ────────────────────── Tabs ────────────────────── */
 
@@ -307,6 +476,26 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
               })}
             </div>
 
+            {statusFilter === "VERIFIED" && unsyncedVerifiedCount > 0 && (
+              <div
+                className="mb-3 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+                style={{ background: "rgba(16,185,129,0.08)", border: "1px solid rgba(16,185,129,0.25)" }}
+              >
+                <p className="text-xs font-medium" style={{ color: "#6ee7b7" }}>
+                  {unsyncedVerifiedCount} verified team{unsyncedVerifiedCount === 1 ? "" : "s"} not in tournament list
+                </p>
+                <button
+                  onClick={syncAllVerified}
+                  disabled={syncingAll}
+                  className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all active:scale-95 disabled:opacity-50"
+                  style={{ background: "rgba(16,185,129,0.2)", border: "1px solid rgba(16,185,129,0.4)", color: "#6ee7b7" }}
+                >
+                  <RefreshCw className={`h-3 w-3 ${syncingAll ? "animate-spin" : ""}`} />
+                  {syncingAll ? "Syncing..." : "Add to Team List"}
+                </button>
+              </div>
+            )}
+
             {loadingRegs ? (
               <div className="space-y-3 pt-2">{[1,2,3].map(i => <div key={i} className="rounded-2xl p-4" style={{ background: "#150e25", border: "1px solid rgba(124,58,237,0.12)" }}><div className="h-4 rounded skeleton-pulse mb-2" style={{ width: `${50+i*15}%` }} /><div className="h-3 rounded skeleton-pulse" style={{ width: "40%" }} /></div>)}</div>
             ) : filtered.length === 0 ? (
@@ -319,6 +508,31 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
                   const isOpen = expandedId === reg.id;
                   const isUp = updating.has(reg.id);
                   const sc = STATUS_COLORS[reg.status];
+                  const phoneKey = normalizePhoneKey(reg.whatsapp);
+                  const verifiedWinner = phoneKey ? latestVerifiedByPhone.get(phoneKey) : undefined;
+                  const activeWinner = phoneKey ? latestActiveByPhone.get(phoneKey) : undefined;
+                  const existingTeamByPhone = phoneKey ? teamByPhone.get(phoneKey) : undefined;
+                  const linkedTeam = teamByRegId.get(reg.id);
+
+                  const supersededBy =
+                    reg.status === "VERIFIED" && verifiedWinner && verifiedWinner.id !== reg.id
+                      ? verifiedWinner
+                      : null;
+                  const newerActiveReg =
+                    reg.status === "PENDING" && activeWinner && activeWinner.id !== reg.id
+                      ? activeWinner
+                      : null;
+                  const clashTeamName =
+                    reg.status === "PENDING" && !newerActiveReg
+                      ? (verifiedWinner && verifiedWinner.id !== reg.id
+                          ? verifiedWinner.teamName
+                          : existingTeamByPhone && existingTeamByPhone.registrationId !== reg.id
+                            ? existingTeamByPhone.name
+                            : null)
+                      : null;
+                  const isInTeamList = reg.status === "VERIFIED" && !supersededBy && Boolean(linkedTeam && !linkedTeam.out);
+                  const isMarkedOut = reg.status === "VERIFIED" && !supersededBy && Boolean(linkedTeam && linkedTeam.out);
+
                   return (
                     <div key={reg.id} className="rounded-2xl overflow-hidden" style={{ background: "#150e25", border: `1px solid ${sc.border}` }}>
                       <button onClick={() => setExpandedId(isOpen ? null : reg.id)} className="w-full flex items-center gap-3 p-3.5 text-left">
@@ -327,7 +541,25 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
                           <p className="text-sm font-bold text-white truncate">{reg.teamName}</p>
                           <p className="text-[11px] mt-0.5" style={{ color: "rgba(196,181,253,0.5)" }}>IGL: {reg.iglName}{reg.state ? ` · ${reg.state}` : ""}</p>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isInTeamList && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "rgba(34,197,94,0.12)", color: "#4ade80" }}>In list</span>
+                          )}
+                          {isMarkedOut && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "rgba(239,68,68,0.1)", color: "#f87171" }}>OUT</span>
+                          )}
+                          {supersededBy && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "rgba(251,191,36,0.12)", color: "#fbbf24" }}>Replaced</span>
+                          )}
+                          {reg.status === "VERIFIED" && !supersededBy && !linkedTeam && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "rgba(196,181,253,0.08)", color: "rgba(196,181,253,0.6)" }}>Not in list</span>
+                          )}
+                          {(clashTeamName || newerActiveReg) && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5" style={{ background: "rgba(251,191,36,0.14)", color: "#fbbf24" }}>
+                              <AlertTriangle className="h-2.5 w-2.5" />
+                              {newerActiveReg ? "Older" : "Clash"}
+                            </span>
+                          )}
                           {reg.utrNumber && <span className="text-[10px] font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(251,191,36,0.1)", color: "#fbbf24" }}>UTR</span>}
                           {reg.paymentProofUrl && <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: "rgba(59,130,246,0.1)", color: "#60a5fa" }}>📎</span>}
                           {isOpen ? <ChevronUp className="h-4 w-4" style={{ color: "rgba(196,181,253,0.3)" }} /> : <ChevronDown className="h-4 w-4" style={{ color: "rgba(196,181,253,0.3)" }} />}
@@ -337,6 +569,21 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
                         <div style={{ overflow: "hidden" }}>
                           <div className="px-3.5 pb-3.5 space-y-3">
                             <div className="h-px" style={{ background: sc.border }} />
+                            {(clashTeamName || newerActiveReg || supersededBy) && (
+                              <div
+                                className="rounded-xl px-3 py-2 text-[11px] flex items-start gap-2"
+                                style={{ background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.22)", color: "#fde68a" }}
+                              >
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
+                                <span>
+                                  {supersededBy
+                                    ? `Replaced in tournament team list by newer registration "${supersededBy.teamName}" (same phone).`
+                                    : newerActiveReg
+                                      ? `Newer ${newerActiveReg.status === "VERIFIED" ? "verified " : ""}registration "${newerActiveReg.teamName}" exists for this phone — latest takes the team slot.`
+                                      : `Phone matches "${clashTeamName}" — verifying will replace it with this latest registration.`}
+                                </span>
+                              </div>
+                            )}
                             <div className="grid grid-cols-2 gap-2">
                               {reg.iglId && <div><p className="text-[9px] font-semibold uppercase tracking-wider" style={{ color: "rgba(196,181,253,0.35)" }}>Player ID</p><p className="text-xs text-white font-mono">{reg.iglId}</p></div>}
                               {reg.whatsapp && <div><p className="text-[9px] font-semibold uppercase tracking-wider" style={{ color: "rgba(196,181,253,0.35)" }}>WhatsApp</p><p className="text-xs text-white">{reg.whatsapp}</p></div>}

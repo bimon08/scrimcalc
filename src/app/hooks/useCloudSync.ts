@@ -31,6 +31,7 @@ interface SyncResult {
   setPastTeams: React.Dispatch<React.SetStateAction<PastTeam[]>>;
   pageLoaded: boolean;
   save: (t: Tournament) => void;
+  applyServerTournament: (t: Tournament) => void;
 }
 
 export function useCloudSync(): SyncResult {
@@ -119,6 +120,21 @@ export function useCloudSync(): SyncResult {
     scheduleSyncDebounce();
   }, [scheduleSyncDebounce, setTournaments]);
 
+  // ── Apply Server Update ──
+  // Updates local state, cache, and pastTeams from an authoritative server response
+  // without scheduling a redundant PUT back to the server.
+  const applyServerTournament = useCallback((serverTournament: Tournament) => {
+    setTournament(prev => (prev?.id === serverTournament.id ? serverTournament : prev));
+    const prev = tournamentsRef.current;
+    const idx = prev.findIndex(x => x.id === serverTournament.id);
+    const next = idx >= 0
+      ? prev.map(x => x.id === serverTournament.id ? serverTournament : x)
+      : [...prev, serverTournament];
+    setTournaments(next);
+    writeCache(next);
+    setPastTeams(syncPastTeamsFromTournaments(next));
+  }, [setTournaments]);
+
   // ── Initial load — cloud-first, cache fallback ──
   useEffect(() => {
     // Show cached data immediately for fast initial render
@@ -194,5 +210,6 @@ export function useCloudSync(): SyncResult {
     pastTeams, setPastTeams,
     pageLoaded,
     save,
+    applyServerTournament,
   };
 }

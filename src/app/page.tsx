@@ -19,6 +19,7 @@ import { parseTeamPaste } from "@/lib/parseTeam";
 import { generatePrompt } from "@/lib/prompt";
 import { authFetch } from "@/lib/authFetch";
 import { normalizeGeminiData, mergeGeminiData, uniquePlayers, autoAssignAndEnrich } from "@/lib/gemini";
+import { formatStoredPhone, normalizePhoneKey } from "@/lib/phone";
 import { identifyPostHogUser } from "@/lib/posthog";
 import SubscriptionNudge from "@/components/subscription-gate";
 import ActivationPopup from "@/components/activation-popup";
@@ -94,7 +95,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   const {
     tournaments, setTournaments, tournament, setTournament,
     pastTeams, setPastTeams, pageLoaded,
-    save: rawSave,
+    save: rawSave, applyServerTournament,
   } = useCloudSync();
   const sub = useSubscription();
   const { guard } = sub;
@@ -321,7 +322,8 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
     if (!tournament || !addForm.name.trim()) return;
 
     // Phone is required for wallet auto-creation
-    const phoneDigits = addForm.phone.trim().replace(/\D/g, "");
+    const phoneDigits = formatStoredPhone(addForm.phone) ?? addForm.phone.trim().replace(/\D/g, "");
+    const phoneKey = normalizePhoneKey(addForm.phone);
     if (!phoneDigits) {
       toast.error("Leader phone is required");
       return;
@@ -329,7 +331,11 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
 
     // Duplicate phone check
     const dup = tournament.teams.find(
-      (t) => t.phone && t.phone.replace(/\D/g, "") === phoneDigits
+      (t) =>
+        t.phone &&
+        (phoneKey
+          ? normalizePhoneKey(t.phone) === phoneKey
+          : t.phone.replace(/\D/g, "") === phoneDigits)
     );
     if (dup) {
       toast.error(`📵 ${phoneDigits} already registered under "${dup.name}"`);
@@ -662,6 +668,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
         onCreateOpen={() => { if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; } setShowCreate(true); }}
         onImportOpen={() => { if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; } setShowImportCode(true); }}
         save={save}
+        onTournamentUpdated={applyServerTournament}
         sub={sub}
       />
 

@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { X, Check, XCircle, Clock, MessageCircle, Copy, ChevronDown, ChevronUp, Image as ImageIcon, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/authFetch";
+import { toWhatsAppNumber } from "@/lib/phone";
 
 interface Registration {
   id: string;
@@ -78,9 +79,8 @@ export default function RegistrationsOverlay({ tournamentId, tournamentName, onC
   };
 
   const openWhatsApp = (phone: string) => {
-    const digits = phone.replace(/\D/g, "");
-    const num = digits.startsWith("91") ? digits : `91${digits}`;
-    window.open(`https://wa.me/${num}`, "_blank");
+    const num = toWhatsAppNumber(phone);
+    if (num) window.open(`https://wa.me/${num}`, "_blank");
   };
 
   const copyUTR = (utr: string) => {

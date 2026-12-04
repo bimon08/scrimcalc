@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Tournament } from "@/lib/types";
 import { groupLabels } from "@/lib/groups";
+import { toWhatsAppNumber } from "@/lib/phone";
 
 interface Props {
   tournament: Tournament;
@@ -48,9 +49,8 @@ export default function RoomInfoModal({ tournament, save, onClose }: Props) {
   };
 
   const sendToLeader = (team: typeof tournament.teams[number]) => {
-    const clean = (team.phone ?? "").replace(/\D/g, "");
-    if (!clean) return;
-    const waPhone = clean.length === 10 ? `91${clean}` : clean;
+    const waPhone = toWhatsAppNumber(team.phone);
+    if (!waPhone) return;
     window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(buildMsg(team))}`, "_blank", "noopener,noreferrer");
     const newSent = [...new Set([...sentIds, team.id])];
     const updated = {

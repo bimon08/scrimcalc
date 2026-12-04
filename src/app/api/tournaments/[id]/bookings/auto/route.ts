@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/resolveAuth";
+import { normalizePhoneKey } from "@/lib/phone";
 
 // POST /api/tournaments/[id]/bookings/auto
 // Loops through all teams, finds wallets by leader phone, creates PENDING bookings.
@@ -19,7 +20,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const teams = data.teams ?? [];
 
   const phonesWithTeam = teams
-    .map(t => ({ phone: (t.phone ?? "").replace(/\D/g, ""), name: t.name ?? "" }))
+    .map(t => ({ phone: normalizePhoneKey(t.phone), name: t.name ?? "" }))
     .filter(t => t.phone.length >= 7);
 
   if (phonesWithTeam.length === 0) {
@@ -39,7 +40,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   let booked = 0;
   for (const team of phonesWithTeam) {
-    const wallet = wallets.find(w => (w.phone ?? "").replace(/\D/g, "") === team.phone);
+    const wallet = wallets.find(w => normalizePhoneKey(w.phone) === team.phone);
     if (!wallet || bookedWalletIds.has(wallet.id)) continue;
     await prisma.slotBooking.create({
       data: {

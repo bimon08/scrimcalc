@@ -3,11 +3,13 @@ import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
+  isFieldRequired,
   normalizeFieldConfig,
   sanitizeExtraPlayers,
   SavedRegistrationSummary,
   validateRegistrationFields,
 } from "@/lib/registrationValidation";
+import { syncSavedTournamentWithRegistrations } from "@/lib/registrationTeamSync.server";
 
 type RegistrationRecord = {
   id: string;
@@ -218,7 +220,13 @@ export async function PATCH(req: NextRequest) {
       },
       include: {
         tournament: {
-          select: { id: true, isActive: true, fieldConfig: true },
+          select: {
+            id: true,
+            isActive: true,
+            fieldConfig: true,
+            userId: true,
+            savedTournamentId: true,
+          },
         },
       },
     });
@@ -233,10 +241,15 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    const isResubmit = existing.status === "REJECTED";
     const fc = normalizeFieldConfig(
       existing.tournament.fieldConfig as Record<string, string> | null,
     );
-    const check = validateRegistrationFields(body, fc, "edit");
+    const check = validateRegistrationFields(
+      body,
+      fc,
+      isResubmit ? "create" : "edit",
+    );
     if (!check.ok) {
       return Response.json(
         { error: check.error || "Invalid roster update" },
@@ -252,13 +265,60 @@ export async function PATCH(req: NextRequest) {
       nextLogoUrl = body.teamLogoUrl.trim() || null;
     }
 
+    let nextUtrNumber = existing.utrNumber;
+    let nextPaymentProofUrl = existing.paymentProofUrl;
+    if (isResubmit) {
+      if (body.utrNumber === null) {
+        nextUtrNumber = null;
+      } else if (typeof body.utrNumber === "string") {
+        nextUtrNumber = body.utrNumber.trim() || null;
+      }
+      if (body.paymentProofUrl === null) {
+        nextPaymentProofUrl = null;
+      } else if (typeof body.paymentProofUrl === "string") {
+        nextPaymentProofUrl = body.paymentProofUrl.trim() || null;
+      }
+      if (isFieldRequired(fc, "paymentProof") && !nextPaymentProofUrl) {
+        return Response.json(
+          { error: "Payment screenshot is required" },
+          { status: 400 },
+        );
+      }
+    }
+
     const updated = await prisma.tournamentRegistration.update({
       where: { id: existing.id },
       data: {
         ...rosterData,
         teamLogoUrl: nextLogoUrl,
+        ...(isResubmit
+          ? {
+              utrNumber: nextUtrNumber,
+              paymentProofUrl: nextPaymentProofUrl,
+              status: "PENDING",
+              createdAt: new Date(),
+            }
+          : {}),
       },
     });
+
+    if (
+      updated.status === "VERIFIED" &&
+      existing.tournament.savedTournamentId &&
+      existing.tournament.userId
+    ) {
+      try {
+        await syncSavedTournamentWithRegistrations({
+          tournamentPageId: existing.tournament.id,
+          savedTournamentId: existing.tournament.savedTournamentId,
+          ownerUserId: existing.tournament.userId,
+          targetReg: updated,
+          previousPhone: existing.whatsapp,
+        });
+      } catch (syncErr) {
+        console.error("Verified roster sync error:", syncErr);
+      }
+    }
 
     return Response.json({
       registration: serializeRegistration(updated, existing.tournament.isActive),

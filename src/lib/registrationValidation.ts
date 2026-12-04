@@ -1,3 +1,5 @@
+import { normalizePhoneKey } from "./phone";
+
 export type FieldVisibility = "required" | "optional" | "hidden";
 
 export interface FieldConfig {
@@ -268,7 +270,7 @@ export function validateRegistrationFields(
   if (isFieldRequired(fc, "iglId") && !cleanStr(input.iglId)) {
     return { ok: false, error: "BGMI Player ID is required" };
   }
-  if (isFieldRequired(fc, "whatsapp") && cleanStr(input.whatsapp).length < 10) {
+  if (isFieldRequired(fc, "whatsapp") && normalizePhoneKey(input.whatsapp).length < 10) {
     return { ok: false, error: "WhatsApp number is required" };
   }
   if (isFieldRequired(fc, "email") && !cleanStr(input.email).includes("@")) {

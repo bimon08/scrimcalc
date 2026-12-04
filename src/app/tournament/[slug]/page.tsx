@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
+import { normalizePhoneKey } from "@/lib/phone";
 import {
   DEFAULT_FIELD_CONFIG,
   ExtraPlayer,
@@ -172,6 +173,7 @@ function FileZone({
   file,
   onFile,
   existingUrl,
+  existingLabel = "Saved file",
   onClearExisting,
   maxMB = 10,
 }: {
@@ -182,6 +184,7 @@ function FileZone({
   file: File | null;
   onFile: (f: File | null) => void;
   existingUrl?: string | null;
+  existingLabel?: string;
   onClearExisting?: () => void;
   maxMB?: number;
 }) {
@@ -248,9 +251,9 @@ function FileZone({
       ) : existingUrl ? (
         <div className="tp-file-preview">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={existingUrl} alt="Saved team logo" className="tp-preview-img" />
+          <img src={existingUrl} alt={existingLabel} className="tp-preview-img" />
           <div className="tp-file-meta">
-            <span className="tp-file-name">Saved team logo</span>
+            <span className="tp-file-name">{existingLabel}</span>
             <span className="tp-file-size">Tap to replace</span>
           </div>
           <button
@@ -347,7 +350,7 @@ function isStepCompleteForValues(
       return (
         (!req(fc, "iglName") || vals.iglName.trim() !== "") &&
         (!req(fc, "iglId") || vals.iglId.trim() !== "") &&
-        (!req(fc, "whatsapp") || vals.whatsapp.trim().length >= 10) &&
+        (!req(fc, "whatsapp") || normalizePhoneKey(vals.whatsapp).length >= 10) &&
         (!req(fc, "email") || vals.email.includes("@"))
       );
     case "squad":
@@ -397,6 +400,7 @@ export default function TournamentRegistrationPage() {
   const [p4Id, setP4Id] = useState("");
   const [extraPlayers, setExtraPlayers] = useState<ExtraPlayer[]>([]);
   const [paymentProof, setPaymentProof] = useState<File | null>(null);
+  const [existingPaymentProofUrl, setExistingPaymentProofUrl] = useState<string | null>(null);
   const [utrNumber, setUtrNumber] = useState("");
   const [showUtrHelp, setShowUtrHelp] = useState(false);
   const [declaration, setDeclaration] = useState(false);
@@ -420,6 +424,7 @@ export default function TournamentRegistrationPage() {
     player4Id?: string | null;
     extraPlayers?: ExtraPlayer[];
     utrNumber?: string | null;
+    paymentProofUrl?: string | null;
   }) => {
     setState(src.state ?? "");
     setTeamName(src.teamName ?? "");
@@ -436,6 +441,8 @@ export default function TournamentRegistrationPage() {
     setP4Ign(src.player4Ign ?? "");
     setP4Id(src.player4Id ?? "");
     setExtraPlayers(sanitizeExtraPlayers(src.extraPlayers));
+    setPaymentProof(null);
+    setExistingPaymentProofUrl(src.paymentProofUrl ?? null);
     if (src.utrNumber !== undefined) setUtrNumber(src.utrNumber ?? "");
   };
 
@@ -566,9 +573,11 @@ export default function TournamentRegistrationPage() {
   }, [slug]);
 
   const fc = config ? normalizeFieldConfig(config.fieldConfig) : DEFAULT_FIELD_CONFIG;
-  const activeSteps = getActiveStepDefs(fc, isEditing);
+  const isResubmitting = Boolean(isEditing && savedReg?.status?.toUpperCase() === "REJECTED");
+  const activeSteps = getActiveStepDefs(fc, isEditing && !isResubmitting);
   const activeStepLabels = activeSteps.map((s) => s.label);
   const activeStepKey = activeSteps[step]?.key ?? activeSteps[0]?.key ?? "team";
+  const hasPaymentProof = paymentProof !== null || (isResubmitting && Boolean(existingPaymentProofUrl));
 
   const canNextForStep = (): boolean =>
     isStepCompleteForValues(activeStepKey, fc, {
@@ -585,7 +594,7 @@ export default function TournamentRegistrationPage() {
       p4Ign,
       p4Id,
       utrNumber,
-      hasPaymentProof: paymentProof !== null,
+      hasPaymentProof,
       declaration,
     });
 
@@ -599,7 +608,7 @@ export default function TournamentRegistrationPage() {
       case "igl":
         if (req(fc, "iglName") && iglName.trim() === "") hints.push("Enter in-game name");
         if (req(fc, "iglId") && iglId.trim() === "") hints.push("Enter BGMI player ID");
-        if (req(fc, "whatsapp") && whatsapp.trim().length < 10) hints.push("Enter WhatsApp number");
+        if (req(fc, "whatsapp") && normalizePhoneKey(whatsapp).length < 10) hints.push("Enter WhatsApp number");
         if (req(fc, "email") && !email.includes("@")) hints.push("Enter valid email");
         break;
       case "squad":
@@ -608,7 +617,7 @@ export default function TournamentRegistrationPage() {
         break;
       case "pay":
         if (req(fc, "utrNumber") && !/^\d{12}$/.test(utrNumber.trim())) hints.push("Enter 12-digit UTR number");
-        if (req(fc, "paymentProof") && paymentProof === null) hints.push("Upload payment screenshot");
+        if (req(fc, "paymentProof") && !hasPaymentProof) hints.push("Upload payment screenshot");
         if (!declaration) hints.push("Accept the declaration");
         break;
     }
@@ -644,6 +653,17 @@ export default function TournamentRegistrationPage() {
       const cleanedExtra = sanitizeExtraPlayers(extraPlayers);
 
       if (isEditing && savedReg) {
+        let paymentProofUrl: string | null | undefined = isResubmitting ? existingPaymentProofUrl : undefined;
+        if (isResubmitting && paymentProof) {
+          const url = await uploadFile(paymentProof, `payments/${config.slug}`);
+          if (!url) {
+            toast.error("Failed to upload payment screenshot");
+            setSubmitting(false);
+            return;
+          }
+          paymentProofUrl = url;
+        }
+
         const res = await fetch("/api/tournament-register", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -664,6 +684,12 @@ export default function TournamentRegistrationPage() {
             player4Ign: vis(fc, "squadNames") ? p4Ign : undefined,
             player4Id: vis(fc, "squadIds") ? p4Id : undefined,
             extraPlayers: cleanedExtra,
+            ...(isResubmitting
+              ? {
+                  utrNumber: vis(fc, "utrNumber") ? utrNumber : undefined,
+                  paymentProofUrl,
+                }
+              : {}),
           }),
         });
         if (!res.ok) {
@@ -678,7 +704,7 @@ export default function TournamentRegistrationPage() {
               snapshot: lockedReg,
             });
           }
-          toast.error(err.error || "Could not update roster");
+          toast.error(err.error || (isResubmitting ? "Could not resubmit registration" : "Could not update roster"));
           setSubmitting(false);
           return;
         }
@@ -691,8 +717,9 @@ export default function TournamentRegistrationPage() {
         });
         writeLocalJson(SQUAD_PROFILE_STORAGE_KEY, extractSavedSquadProfile(data.registration));
         setIsEditing(false);
+        setDeclaration(false);
         setStep(0);
-        toast.success("Roster updated!");
+        toast.success(isResubmitting ? "Registration resubmitted!" : "Roster updated!");
         setSubmitting(false);
         return;
       }
@@ -813,6 +840,10 @@ export default function TournamentRegistrationPage() {
     setP4Ign("");
     setP4Id("");
     setExtraPlayers([]);
+    setPaymentProof(null);
+    setExistingPaymentProofUrl(null);
+    setUtrNumber("");
+    setDeclaration(false);
     setStep(0);
     toast.success("Cleared saved squad profile");
   };
@@ -959,11 +990,12 @@ export default function TournamentRegistrationPage() {
                   className="tp-btn-primary"
                   onClick={() => {
                     hydrateFromValues(savedReg);
+                    setDeclaration(false);
                     setStep(0);
                     setIsEditing(true);
                   }}
                 >
-                  Edit Roster
+                  {statusUpper === "REJECTED" ? "Edit & Resubmit" : "Edit Roster"}
                 </button>
                 {savedReg.editToken && (
                   <button type="button" className="tp-btn-secondary" onClick={copyEditLink}>
@@ -973,13 +1005,19 @@ export default function TournamentRegistrationPage() {
               </div>
             ) : (
               <div className="tp-locked-banner">
-                Registration is closed — roster editing is now locked.
+                {statusUpper === "REJECTED"
+                  ? "Registration is closed — resubmission is now locked."
+                  : "Registration is closed — roster editing is now locked."}
               </div>
             )}
 
             <p className="tp-s-note">
               Saved on this device so you won&apos;t register twice.
-              {statusUpper === "PENDING" ? " We'll confirm verification via WhatsApp." : ""}
+              {statusUpper === "REJECTED"
+                ? " Update your details above and resubmit for verification."
+                : statusUpper === "PENDING"
+                  ? " We'll confirm verification via WhatsApp."
+                  : ""}
             </p>
           </div>
         </div>
@@ -1090,11 +1128,21 @@ export default function TournamentRegistrationPage() {
 
         {/* ── Form ── */}
         <div className="tp-card">
-          <h2 className="tp-card-title">{isEditing ? "Edit Your Squad Roster" : "Register Your Squad"}</h2>
+          <h2 className="tp-card-title">
+            {isResubmitting
+              ? "Edit & Resubmit Registration"
+              : isEditing
+                ? "Edit Your Squad Roster"
+                : "Register Your Squad"}
+          </h2>
 
           {isEditing && (
             <div className="tp-autofill-bar">
-              <span>Editing saved team — payment stays verified</span>
+              <span>
+                {isResubmitting
+                  ? "Registration rejected — update details & payment, then resubmit"
+                  : "Editing saved team — payment stays verified"}
+              </span>
               <div className="tp-autofill-bar-actions">
                 <button
                   type="button"
@@ -1200,6 +1248,7 @@ export default function TournamentRegistrationPage() {
                       file={teamLogo}
                       onFile={setTeamLogo}
                       existingUrl={existingTeamLogoUrl}
+                      existingLabel="Saved team logo"
                       onClearExisting={() => setExistingTeamLogoUrl(null)}
                       maxMB={100}
                     />
@@ -1424,7 +1473,18 @@ export default function TournamentRegistrationPage() {
                 {vis(fc, "paymentProof") && (
                   <div className="tp-field">
                     <FieldLabel text="Payment Screenshot" fieldKey="paymentProof" fc={fc} />
-                    <FileZone id="pp" label="Upload payment screenshot" hint="PNG, JPG · max 10 MB" accept="image/*" file={paymentProof} onFile={setPaymentProof} maxMB={10} />
+                    <FileZone
+                      id="pp"
+                      label="Upload payment screenshot"
+                      hint="PNG, JPG · max 10 MB"
+                      accept="image/*"
+                      file={paymentProof}
+                      onFile={setPaymentProof}
+                      existingUrl={isResubmitting ? existingPaymentProofUrl : null}
+                      existingLabel="Saved payment proof"
+                      onClearExisting={() => setExistingPaymentProofUrl(null)}
+                      maxMB={10}
+                    />
                   </div>
                 )}
 
@@ -1459,14 +1519,18 @@ export default function TournamentRegistrationPage() {
               <div style={{ position: "relative", flex: 1 }}>
                 <button type="submit" className={`tp-btn-primary ${!canNextForStep() ? "off" : ""}`} disabled={!canNextForStep() || submitting} style={{ width: "100%" }}>
                   {submitting
-                    ? isEditing
-                      ? "Saving…"
-                      : "Submitting…"
+                    ? isResubmitting
+                      ? "Resubmitting…"
+                      : isEditing
+                        ? "Saving…"
+                        : "Submitting…"
                     : step < activeSteps.length - 1
                       ? "Continue →"
-                      : isEditing
-                        ? "Save Roster Changes"
-                        : "Submit Registration"}
+                      : isResubmitting
+                        ? "Resubmit Registration"
+                        : isEditing
+                          ? "Save Roster Changes"
+                          : "Submit Registration"}
                 </button>
                 {!canNextForStep() && !submitting && (
                   <div

@@ -72,6 +72,9 @@ export async function PUT(req: Request) {
             ...inc,
             phone: inc.phone || sto.phone || undefined,
             players: (inc.players?.length ? inc.players : sto.players) ?? [],
+            ...(inc.registrationId || sto.registrationId
+              ? { registrationId: inc.registrationId ?? sto.registrationId }
+              : {}),
           });
         });
         mergedData = { ...incoming, teams: mergedTeams };

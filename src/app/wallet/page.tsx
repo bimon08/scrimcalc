@@ -5,7 +5,7 @@ import { Plus, Search, ChevronRight, ArrowLeft, Copy, Trash2, X, TrendingUp, Tre
 import { toast } from "sonner";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { formatIndianPhone } from "@/lib/phone";
+import { formatIndianPhone, isSamePhone } from "@/lib/phone";
 import { authFetch } from "@/lib/authFetch";
 
 type Transaction = { id: string; walletId: string; amount: number; note: string; createdAt: string };
@@ -92,7 +92,7 @@ function WalletInner() {
 
   const addWallet = async () => {
     if (!newName.trim() || !newPhone.trim()) return;
-    const dup = wallets.find(w => w.phone === newPhone);
+    const dup = wallets.find(w => isSamePhone(w.phone, newPhone));
     if (dup) { toast.error(`${dup.playerName} already has this number`); return; }
     const res = await authFetch("/api/wallets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ playerName: newName.trim(), phone: newPhone.trim() || null }) });
     if (!res.ok) { toast.error("Failed"); return; }

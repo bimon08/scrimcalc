@@ -8,8 +8,9 @@ export interface Team {
   players?: string[];
   out?: boolean;
   group?: string;  // Group label ("A", "B", "C"...) or "waiting"
-  logo?: string;   // Base64 data URL for team logo
+  logo?: string;   // Base64 data URL or image URL for team logo
   tags?: string[]; // Searchable aliases
+  registrationId?: string; // Linked TournamentRegistration.id when accepted from reg page
 }
 
 export interface PlayerKills {
