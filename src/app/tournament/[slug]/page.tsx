@@ -3,55 +3,33 @@
 import { useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
+import {
+  DEFAULT_FIELD_CONFIG,
+  ExtraPlayer,
+  FieldConfig,
+  SQUAD_PROFILE_STORAGE_KEY,
+  SavedRegistrationSummary,
+  SavedSquadProfile,
+  extractSavedSquadProfile,
+  isFieldRequired as req,
+  isFieldVisible as vis,
+  normalizeFieldConfig,
+  registrationStorageKey,
+  resolveSavedStateForTournament,
+  sanitizeExtraPlayers,
+} from "@/lib/registrationValidation";
 import "./tournament-page.css";
 
-/* ── Field config types ── */
-type FieldVisibility = "required" | "optional" | "hidden";
-
-interface FieldConfig {
-  state: FieldVisibility;
-  teamName: FieldVisibility;
-  teamLogo: FieldVisibility;
-  iglName: FieldVisibility;
-  iglId: FieldVisibility;
-  whatsapp: FieldVisibility;
-  email: FieldVisibility;
-  squadNames: FieldVisibility;  // controls player2-4 In-Game Names
-  squadIds: FieldVisibility;    // controls player2-4 BGMI IDs
-  utrNumber: FieldVisibility;
-  paymentProof: FieldVisibility;
-}
-
-const DEFAULT_FIELD_CONFIG: FieldConfig = {
-  state: "required",
-  teamName: "required",
-  teamLogo: "optional",
-  iglName: "required",
-  iglId: "required",
-  whatsapp: "required",
-  email: "required",
-  squadNames: "required",
-  squadIds: "required",
-  utrNumber: "required",
-  paymentProof: "required",
-};
-
-function getFieldConfig(raw: Record<string, string> | null | undefined): FieldConfig {
-  if (!raw) return { ...DEFAULT_FIELD_CONFIG };
-  const result = { ...DEFAULT_FIELD_CONFIG };
-  for (const key of Object.keys(DEFAULT_FIELD_CONFIG) as (keyof FieldConfig)[]) {
-    const v = raw[key] || raw[key === 'squadNames' ? 'squad' : ''] as string; // backwards compat with old 'squad' key
-    if (v === 'required' || v === 'optional' || v === 'hidden') {
-      result[key] = v;
-    }
-  }
-  return result;
-}
-
-/** Returns true if a field is visible (required or optional) */
-function vis(fc: FieldConfig, key: keyof FieldConfig) { return fc[key] !== "hidden"; }
-/** Returns true if a field is required */
-function req(fc: FieldConfig, key: keyof FieldConfig) { return fc[key] === "required"; }
+const DEFAULT_STATES = [
+  "Arunachal Pradesh",
+  "Assam",
+  "Manipur",
+  "Meghalaya",
+  "Mizoram",
+  "Nagaland",
+  "Tripura",
+  "Sikkim",
+];
 
 /* ── Tournament Config Type ── */
 interface TournamentConfig {
@@ -82,6 +60,39 @@ interface TournamentConfig {
   footerText: string | null;
   fieldConfig: Record<string, string> | null;
   isActive: boolean;
+}
+
+interface StoredTournamentReg {
+  editToken: string;
+  snapshot?: SavedRegistrationSummary;
+}
+
+function readLocalJson<T>(key: string): T | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalJson(key: string, value: unknown) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota/privacy mode errors
+  }
+}
+
+function removeLocalKey(key: string) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 /* ── Color Helpers ── */
@@ -118,7 +129,7 @@ function Particles({ style, color }: { style: string; color: string }) {
     },
     snow: {
       count: 25,
-      gradient: `radial-gradient(circle, rgba(255,255,255,0.95), rgba(220,230,255,0.6))`,
+      gradient: "radial-gradient(circle, rgba(255,255,255,0.95), rgba(220,230,255,0.6))",
       shape: "50%",
     },
     sparks: {
@@ -132,50 +143,134 @@ function Particles({ style, color }: { style: string; color: string }) {
   return (
     <div className="tp-particles" aria-hidden="true">
       {Array.from({ length: cfg.count }).map((_, i) => (
-        <span key={i} className={`tp-particle tp-particle-${style}`} style={{
-          "--size": `${style === "snow" ? 4 + Math.random() * 8 : 10 + Math.random() * 18}px`,
-          "--left": `${Math.random() * 100}%`,
-          "--delay": `${Math.random() * 16}s`,
-          "--dur": `${8 + Math.random() * 10}s`,
-          "--drift": `${-80 + Math.random() * 160}px`,
-          "--rot": `${Math.random() * 360}deg`,
-          "--sway": `${30 + Math.random() * 60}px`,
-          background: cfg.gradient,
-          borderRadius: cfg.shape,
-        } as React.CSSProperties} />
+        <span
+          key={i}
+          className={`tp-particle tp-particle-${style}`}
+          style={{
+            "--size": `${style === "snow" ? 4 + Math.random() * 8 : 10 + Math.random() * 18}px`,
+            "--left": `${Math.random() * 100}%`,
+            "--delay": `${Math.random() * 16}s`,
+            "--dur": `${8 + Math.random() * 10}s`,
+            "--drift": `${-80 + Math.random() * 160}px`,
+            "--rot": `${Math.random() * 360}deg`,
+            "--sway": `${30 + Math.random() * 60}px`,
+            background: cfg.gradient,
+            borderRadius: cfg.shape,
+          } as React.CSSProperties}
+        />
       ))}
     </div>
   );
 }
 
 /* ── File Upload ── */
-function FileZone({ id, label, hint, accept, file, onFile, maxMB = 10 }: {
-  id: string; label: string; hint: string; accept: string; file: File | null; onFile: (f: File | null) => void; maxMB?: number;
+function FileZone({
+  id,
+  label,
+  hint,
+  accept,
+  file,
+  onFile,
+  existingUrl,
+  onClearExisting,
+  maxMB = 10,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  accept: string;
+  file: File | null;
+  onFile: (f: File | null) => void;
+  existingUrl?: string | null;
+  onClearExisting?: () => void;
+  maxMB?: number;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
   useEffect(() => {
-    if (!file) { setPreview(null); return; }
-    const u = URL.createObjectURL(file); setPreview(u);
+    if (!file) {
+      setPreview(null);
+      return;
+    }
+    const u = URL.createObjectURL(file);
+    setPreview(u);
     return () => URL.revokeObjectURL(u);
   }, [file]);
 
   return (
-    <div className={`tp-drop-zone ${file ? "has-file" : ""}`} onClick={() => ref.current?.click()}
+    <div
+      className={`tp-drop-zone ${file || existingUrl ? "has-file" : ""}`}
+      onClick={() => ref.current?.click()}
       onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && f.size <= maxMB * 1024 * 1024) onFile(f); else toast.error(`Max ${maxMB} MB`); }}>
-      <input ref={ref} id={id} type="file" accept={accept} className="sr-only"
-        onChange={(e) => { const f = e.target.files?.[0]; if (f && f.size <= maxMB * 1024 * 1024) onFile(f); else if (f) toast.error(`Max ${maxMB} MB`); }} />
+      onDrop={(e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (f && f.size <= maxMB * 1024 * 1024) onFile(f);
+        else toast.error(`Max ${maxMB} MB`);
+      }}
+    >
+      <input
+        ref={ref}
+        id={id}
+        type="file"
+        accept={accept}
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && f.size <= maxMB * 1024 * 1024) onFile(f);
+          else if (f) toast.error(`Max ${maxMB} MB`);
+        }}
+      />
       {file && preview ? (
         <div className="tp-file-preview">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {file.type.startsWith("image/") ? <img src={preview} alt="" className="tp-preview-img" /> : <div className="tp-file-icon-box">PDF</div>}
-          <div className="tp-file-meta"><span className="tp-file-name">{file.name}</span><span className="tp-file-size">{(file.size / 1024 / 1024).toFixed(1)} MB</span></div>
-          <button type="button" className="tp-remove-btn" onClick={(e) => { e.stopPropagation(); onFile(null); if (ref.current) ref.current.value = ""; }}>✕</button>
+          {file.type.startsWith("image/") ? (
+            <img src={preview} alt="" className="tp-preview-img" />
+          ) : (
+            <div className="tp-file-icon-box">PDF</div>
+          )}
+          <div className="tp-file-meta">
+            <span className="tp-file-name">{file.name}</span>
+            <span className="tp-file-size">{(file.size / 1024 / 1024).toFixed(1)} MB</span>
+          </div>
+          <button
+            type="button"
+            className="tp-remove-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onFile(null);
+              if (ref.current) ref.current.value = "";
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      ) : existingUrl ? (
+        <div className="tp-file-preview">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={existingUrl} alt="Saved team logo" className="tp-preview-img" />
+          <div className="tp-file-meta">
+            <span className="tp-file-name">Saved team logo</span>
+            <span className="tp-file-size">Tap to replace</span>
+          </div>
+          <button
+            type="button"
+            className="tp-remove-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClearExisting?.();
+            }}
+          >
+            ✕
+          </button>
         </div>
       ) : (
         <div className="tp-drop-empty">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
           <span className="tp-drop-text">{label}</span>
           <span className="tp-drop-sub">{hint}</span>
         </div>
@@ -189,14 +284,14 @@ function LoadingImage({ src, alt, className }: { src: string; alt: string; class
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
   return (
-    <div className="tp-img-wrap" style={{ position: 'relative' }}>
+    <div className="tp-img-wrap" style={{ position: "relative" }}>
       {!loaded && !error && <div className="tp-img-skeleton" />}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={src}
         alt={alt}
         className={className}
-        style={{ opacity: loaded ? 1 : 0, transition: 'opacity 0.3s ease' }}
+        style={{ opacity: loaded ? 1 : 0, transition: "opacity 0.3s ease" }}
         onLoad={() => setLoaded(true)}
         onError={() => setError(true)}
       />
@@ -214,6 +309,63 @@ function FieldLabel({ text, fieldKey, fc }: { text: string; fieldKey: keyof Fiel
   );
 }
 
+function getActiveStepDefs(fc: FieldConfig, skipPay: boolean) {
+  const stepDefs: { key: string; label: string; visible: boolean }[] = [
+    { key: "team", label: "Team", visible: vis(fc, "state") || vis(fc, "teamName") || vis(fc, "teamLogo") },
+    { key: "igl", label: "Leader", visible: vis(fc, "iglName") || vis(fc, "iglId") || vis(fc, "whatsapp") || vis(fc, "email") },
+    { key: "squad", label: "Squad", visible: vis(fc, "squadNames") || vis(fc, "squadIds") },
+    { key: "pay", label: "Pay", visible: !skipPay && (vis(fc, "utrNumber") || vis(fc, "paymentProof")) },
+  ];
+  return stepDefs.filter((s) => s.visible);
+}
+
+function isStepCompleteForValues(
+  stepKey: string,
+  fc: FieldConfig,
+  vals: {
+    state: string;
+    teamName: string;
+    iglName: string;
+    iglId: string;
+    whatsapp: string;
+    email: string;
+    p2Ign: string;
+    p2Id: string;
+    p3Ign: string;
+    p3Id: string;
+    p4Ign: string;
+    p4Id: string;
+    utrNumber: string;
+    hasPaymentProof: boolean;
+    declaration: boolean;
+  },
+): boolean {
+  switch (stepKey) {
+    case "team":
+      return (!req(fc, "state") || vals.state !== "") && (!req(fc, "teamName") || vals.teamName.trim().length >= 2);
+    case "igl":
+      return (
+        (!req(fc, "iglName") || vals.iglName.trim() !== "") &&
+        (!req(fc, "iglId") || vals.iglId.trim() !== "") &&
+        (!req(fc, "whatsapp") || vals.whatsapp.trim().length >= 10) &&
+        (!req(fc, "email") || vals.email.includes("@"))
+      );
+    case "squad":
+      return (
+        (!req(fc, "squadNames") || [vals.p2Ign, vals.p3Ign, vals.p4Ign].every((v) => v.trim() !== "")) &&
+        (!req(fc, "squadIds") || [vals.p2Id, vals.p3Id, vals.p4Id].every((v) => v.trim() !== ""))
+      );
+    case "pay":
+      return (
+        vals.declaration &&
+        (!req(fc, "utrNumber") || /^\d{12}$/.test(vals.utrNumber.trim())) &&
+        (!req(fc, "paymentProof") || vals.hasPaymentProof)
+      );
+    default:
+      return true;
+  }
+}
+
 /* ── Main ── */
 export default function TournamentRegistrationPage() {
   const params = useParams<{ slug: string }>();
@@ -222,82 +374,221 @@ export default function TournamentRegistrationPage() {
   const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
 
+  // Persisted registration & edit state
+  const [savedReg, setSavedReg] = useState<SavedRegistrationSummary | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [autoFilledProfile, setAutoFilledProfile] = useState<SavedSquadProfile | null>(null);
+  const [showStatePrompt, setShowStatePrompt] = useState(false);
+
   // Form state
   const [state, setState] = useState("");
   const [teamName, setTeamName] = useState("");
   const [teamLogo, setTeamLogo] = useState<File | null>(null);
+  const [existingTeamLogoUrl, setExistingTeamLogoUrl] = useState<string | null>(null);
   const [iglName, setIglName] = useState("");
   const [iglId, setIglId] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [email, setEmail] = useState("");
-  const [p2Ign, setP2Ign] = useState(""); const [p2Id, setP2Id] = useState("");
-  const [p3Ign, setP3Ign] = useState(""); const [p3Id, setP3Id] = useState("");
-  const [p4Ign, setP4Ign] = useState(""); const [p4Id, setP4Id] = useState("");
-  const [extraPlayers, setExtraPlayers] = useState<{ ign: string; id: string }[]>([]);
+  const [p2Ign, setP2Ign] = useState("");
+  const [p2Id, setP2Id] = useState("");
+  const [p3Ign, setP3Ign] = useState("");
+  const [p3Id, setP3Id] = useState("");
+  const [p4Ign, setP4Ign] = useState("");
+  const [p4Id, setP4Id] = useState("");
+  const [extraPlayers, setExtraPlayers] = useState<ExtraPlayer[]>([]);
   const [paymentProof, setPaymentProof] = useState<File | null>(null);
   const [utrNumber, setUtrNumber] = useState("");
   const [showUtrHelp, setShowUtrHelp] = useState(false);
   const [declaration, setDeclaration] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [step, setStep] = useState(0);
   const [shaking, setShaking] = useState(false);
 
-  useEffect(() => {
-    fetch(`/api/tournament-pages?slug=${slug}`)
-      .then(r => { if (!r.ok) throw new Error(); return r.json(); })
-      .then(d => { setConfig(d.page); setLoading(false); })
-      .catch(() => { setLoadError(true); setLoading(false); });
-  }, [slug]);
-
-  const fc = config ? getFieldConfig(config.fieldConfig) : DEFAULT_FIELD_CONFIG;
-
-  /* ── Determine which steps to show ── */
-  // Step 0: Team (state + teamName + teamLogo) — always shown if any of these are visible
-  // Step 1: Leader (iglName + iglId + whatsapp + email) — shown if any visible
-  // Step 2: Squad (player2-4 names/ids) — shown if either squadNames or squadIds is visible
-  // Step 3: Payment (utr + proof + declaration) — shown if utr or paymentProof visible
-  const stepDefs: { key: string; label: string; visible: boolean }[] = [
-    { key: "team", label: "Team", visible: vis(fc, "state") || vis(fc, "teamName") || vis(fc, "teamLogo") },
-    { key: "igl", label: "Leader", visible: vis(fc, "iglName") || vis(fc, "iglId") || vis(fc, "whatsapp") || vis(fc, "email") },
-    { key: "squad", label: "Squad", visible: vis(fc, "squadNames") || vis(fc, "squadIds") },
-    { key: "pay", label: "Pay", visible: vis(fc, "utrNumber") || vis(fc, "paymentProof") },
-  ];
-  const activeSteps = stepDefs.filter(s => s.visible);
-  const activeStepLabels = activeSteps.map(s => s.label);
-  const activeStepKey = activeSteps[step]?.key ?? "team";
-
-  /* ── Validation per active step ── */
-  const canNextForStep = (): boolean => {
-    switch (activeStepKey) {
-      case "team": {
-        const stateOk = !req(fc, "state") || state !== "";
-        const nameOk = !req(fc, "teamName") || teamName.trim().length >= 2;
-        return stateOk && nameOk;
-      }
-      case "igl": {
-        const nameOk = !req(fc, "iglName") || iglName.trim() !== "";
-        const idOk = !req(fc, "iglId") || iglId.trim() !== "";
-        const waOk = !req(fc, "whatsapp") || whatsapp.trim().length >= 10;
-        const emOk = !req(fc, "email") || email.includes("@");
-        return nameOk && idOk && waOk && emOk;
-      }
-      case "squad": {
-        const namesOk = !req(fc, "squadNames") || [p2Ign, p3Ign, p4Ign].every(v => v.trim() !== "");
-        const idsOk = !req(fc, "squadIds") || [p2Id, p3Id, p4Id].every(v => v.trim() !== "");
-        return namesOk && idsOk;
-      }
-      case "pay": {
-        const utrOk = !req(fc, "utrNumber") || /^\d{12}$/.test(utrNumber.trim());
-        const proofOk = !req(fc, "paymentProof") || paymentProof !== null;
-        return declaration && utrOk && proofOk;
-      }
-      default:
-        return true;
-    }
+  const hydrateFromValues = (src: {
+    state?: string | null;
+    teamName?: string | null;
+    teamLogoUrl?: string | null;
+    iglName?: string | null;
+    iglId?: string | null;
+    whatsapp?: string | null;
+    email?: string | null;
+    player2Ign?: string | null;
+    player2Id?: string | null;
+    player3Ign?: string | null;
+    player3Id?: string | null;
+    player4Ign?: string | null;
+    player4Id?: string | null;
+    extraPlayers?: ExtraPlayer[];
+    utrNumber?: string | null;
+  }) => {
+    setState(src.state ?? "");
+    setTeamName(src.teamName ?? "");
+    setExistingTeamLogoUrl(src.teamLogoUrl ?? null);
+    setTeamLogo(null);
+    setIglName(src.iglName ?? "");
+    setIglId(src.iglId ?? "");
+    setWhatsapp(src.whatsapp ?? "");
+    setEmail(src.email ?? "");
+    setP2Ign(src.player2Ign ?? "");
+    setP2Id(src.player2Id ?? "");
+    setP3Ign(src.player3Ign ?? "");
+    setP3Id(src.player3Id ?? "");
+    setP4Ign(src.player4Ign ?? "");
+    setP4Id(src.player4Id ?? "");
+    setExtraPlayers(sanitizeExtraPlayers(src.extraPlayers));
+    if (src.utrNumber !== undefined) setUtrNumber(src.utrNumber ?? "");
   };
 
-  /* ── Validation hint messages per step ── */
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadAll = async () => {
+      const urlEditToken =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("edit")?.trim() || ""
+          : "";
+      const storedReg = readLocalJson<StoredTournamentReg>(registrationStorageKey(slug));
+      const lookupToken = urlEditToken || storedReg?.editToken || "";
+
+      const [pageData, regResult] = await Promise.all([
+        fetch(`/api/tournament-pages?slug=${slug}`)
+          .then((r) => {
+            if (!r.ok) throw new Error("not_found");
+            return r.json();
+          })
+          .catch(() => null),
+        lookupToken
+          ? fetch(
+              `/api/tournament-register?slug=${encodeURIComponent(slug)}&editToken=${encodeURIComponent(lookupToken)}`,
+            )
+              .then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => null) }))
+              .catch(() => ({ ok: false, status: 0, data: null }))
+          : Promise.resolve(null),
+      ]);
+
+      if (cancelled) return;
+      if (!pageData?.page) {
+        setLoadError(true);
+        setLoading(false);
+        return;
+      }
+
+      const loadedConfig: TournamentConfig = pageData.page;
+      setConfig(loadedConfig);
+      const fcLoaded = normalizeFieldConfig(loadedConfig.fieldConfig);
+      const allowedStates = loadedConfig.stateList.length > 0 ? loadedConfig.stateList : DEFAULT_STATES;
+
+      // 1. Existing registration for THIS tournament -> show saved card (prevent double registration)
+      if (regResult?.ok && regResult.data?.registration) {
+        const reg = regResult.data.registration as SavedRegistrationSummary;
+        setSavedReg(reg);
+        hydrateFromValues(reg);
+        writeLocalJson(registrationStorageKey(slug), { editToken: reg.editToken, snapshot: reg });
+        writeLocalJson(SQUAD_PROFILE_STORAGE_KEY, extractSavedSquadProfile(reg));
+        setLoading(false);
+        return;
+      }
+
+      // If token explicitly returned 404, clear stale local registration for this tournament
+      if (regResult && regResult.status === 404) {
+        removeLocalKey(registrationStorageKey(slug));
+      } else if (!regResult?.ok && storedReg?.snapshot) {
+        // Offline / temporary failure fallback using locally stored snapshot
+        const snap = { ...storedReg.snapshot, canEdit: loadedConfig.isActive };
+        setSavedReg(snap);
+        hydrateFromValues(snap);
+        setLoading(false);
+        return;
+      }
+
+      // 2. New tournament -> prefill reusable squad profile from previous tournaments
+      const profile = readLocalJson<SavedSquadProfile>(SQUAD_PROFILE_STORAGE_KEY);
+      if (profile && (profile.teamName || profile.iglName)) {
+        const matchedState = resolveSavedStateForTournament(profile.state, allowedStates);
+        const hydratedValues = {
+          state: matchedState,
+          teamName: profile.teamName,
+          teamLogoUrl: profile.teamLogoUrl,
+          iglName: profile.iglName,
+          iglId: profile.iglId,
+          whatsapp: profile.whatsapp,
+          email: profile.email,
+          player2Ign: profile.player2Ign,
+          player2Id: profile.player2Id,
+          player3Ign: profile.player3Ign,
+          player3Id: profile.player3Id,
+          player4Ign: profile.player4Ign,
+          player4Id: profile.player4Id,
+          extraPlayers: profile.extraPlayers ?? [],
+        };
+        hydrateFromValues(hydratedValues);
+        setAutoFilledProfile(profile);
+
+        // Compute first incomplete step so returning teams jump straight past already-completed steps
+        const steps = getActiveStepDefs(fcLoaded, false);
+        const valsForStepCheck = {
+          state: matchedState,
+          teamName: hydratedValues.teamName,
+          iglName: hydratedValues.iglName,
+          iglId: hydratedValues.iglId,
+          whatsapp: hydratedValues.whatsapp,
+          email: hydratedValues.email,
+          p2Ign: hydratedValues.player2Ign,
+          p2Id: hydratedValues.player2Id,
+          p3Ign: hydratedValues.player3Ign,
+          p3Id: hydratedValues.player3Id,
+          p4Ign: hydratedValues.player4Ign,
+          p4Id: hydratedValues.player4Id,
+          utrNumber: "",
+          hasPaymentProof: false,
+          declaration: false,
+        };
+        const firstIncompleteIdx = steps.findIndex(
+          (s) => !isStepCompleteForValues(s.key, fcLoaded, valsForStepCheck),
+        );
+        if (firstIncompleteIdx >= 0) {
+          setStep(firstIncompleteIdx);
+        }
+
+        // If State is required & missing (e.g. previous tournament didn't ask for state), pop up quick state selector
+        if (loadedConfig.isActive && vis(fcLoaded, "state") && req(fcLoaded, "state") && !matchedState) {
+          setShowStatePrompt(true);
+        }
+      }
+
+      setLoading(false);
+    };
+
+    void loadAll();
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  const fc = config ? normalizeFieldConfig(config.fieldConfig) : DEFAULT_FIELD_CONFIG;
+  const activeSteps = getActiveStepDefs(fc, isEditing);
+  const activeStepLabels = activeSteps.map((s) => s.label);
+  const activeStepKey = activeSteps[step]?.key ?? activeSteps[0]?.key ?? "team";
+
+  const canNextForStep = (): boolean =>
+    isStepCompleteForValues(activeStepKey, fc, {
+      state,
+      teamName,
+      iglName,
+      iglId,
+      whatsapp,
+      email,
+      p2Ign,
+      p2Id,
+      p3Ign,
+      p3Id,
+      p4Ign,
+      p4Id,
+      utrNumber,
+      hasPaymentProof: paymentProof !== null,
+      declaration,
+    });
+
   const getStepHints = (): string[] => {
     const hints: string[] = [];
     switch (activeStepKey) {
@@ -312,8 +603,8 @@ export default function TournamentRegistrationPage() {
         if (req(fc, "email") && !email.includes("@")) hints.push("Enter valid email");
         break;
       case "squad":
-        if (req(fc, "squadNames") && ![p2Ign, p3Ign, p4Ign].every(v => v.trim())) hints.push("Enter all player names");
-        if (req(fc, "squadIds") && ![p2Id, p3Id, p4Id].every(v => v.trim())) hints.push("Enter all player IDs");
+        if (req(fc, "squadNames") && ![p2Ign, p3Ign, p4Ign].every((v) => v.trim())) hints.push("Enter all player names");
+        if (req(fc, "squadIds") && ![p2Id, p3Id, p4Id].every((v) => v.trim())) hints.push("Enter all player IDs");
         break;
       case "pay":
         if (req(fc, "utrNumber") && !/^\d{12}$/.test(utrNumber.trim())) hints.push("Enter 12-digit UTR number");
@@ -330,8 +621,13 @@ export default function TournamentRegistrationPage() {
       fd.append("file", file);
       fd.append("folder", folder);
       const res = await fetch("/api/upload/public", { method: "POST", body: fd });
-      if (res.ok) { const d = await res.json(); return d.url; }
-    } catch { /* silent */ }
+      if (res.ok) {
+        const d = await res.json();
+        return d.url;
+      }
+    } catch {
+      /* silent */
+    }
     return null;
   };
 
@@ -339,18 +635,78 @@ export default function TournamentRegistrationPage() {
     if (!config) return;
     setSubmitting(true);
     try {
-      // Upload files first
-      let paymentProofUrl: string | undefined;
-      let teamLogoUrl: string | undefined;
-
-      if (paymentProof) {
-        const url = await uploadFile(paymentProof, `payments/${config.slug}`);
-        if (!url) { toast.error("Failed to upload payment screenshot"); setSubmitting(false); return; }
-        paymentProofUrl = url;
-      }
+      let teamLogoUrl: string | null | undefined = existingTeamLogoUrl;
       if (teamLogo) {
         const url = await uploadFile(teamLogo, `logos/${config.slug}`);
         if (url) teamLogoUrl = url;
+      }
+
+      const cleanedExtra = sanitizeExtraPlayers(extraPlayers);
+
+      if (isEditing && savedReg) {
+        const res = await fetch("/api/tournament-register", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tournamentSlug: config.slug,
+            editToken: savedReg.editToken,
+            state: vis(fc, "state") ? state : undefined,
+            teamName,
+            teamLogoUrl,
+            iglName,
+            iglId: vis(fc, "iglId") ? iglId : undefined,
+            whatsapp: vis(fc, "whatsapp") ? whatsapp : undefined,
+            email: vis(fc, "email") ? email : undefined,
+            player2Ign: vis(fc, "squadNames") ? p2Ign : undefined,
+            player2Id: vis(fc, "squadIds") ? p2Id : undefined,
+            player3Ign: vis(fc, "squadNames") ? p3Ign : undefined,
+            player3Id: vis(fc, "squadIds") ? p3Id : undefined,
+            player4Ign: vis(fc, "squadNames") ? p4Ign : undefined,
+            player4Id: vis(fc, "squadIds") ? p4Id : undefined,
+            extraPlayers: cleanedExtra,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          if (res.status === 403) {
+            const lockedReg = { ...savedReg, canEdit: false };
+            setSavedReg(lockedReg);
+            setConfig({ ...config, isActive: false });
+            setIsEditing(false);
+            writeLocalJson(registrationStorageKey(config.slug), {
+              editToken: lockedReg.editToken,
+              snapshot: lockedReg,
+            });
+          }
+          toast.error(err.error || "Could not update roster");
+          setSubmitting(false);
+          return;
+        }
+        const data = (await res.json()) as { registration: SavedRegistrationSummary };
+        setSavedReg(data.registration);
+        hydrateFromValues(data.registration);
+        writeLocalJson(registrationStorageKey(config.slug), {
+          editToken: data.registration.editToken,
+          snapshot: data.registration,
+        });
+        writeLocalJson(SQUAD_PROFILE_STORAGE_KEY, extractSavedSquadProfile(data.registration));
+        setIsEditing(false);
+        setStep(0);
+        toast.success("Roster updated!");
+        setSubmitting(false);
+        return;
+      }
+
+      // Create new registration
+      let paymentProofUrl: string | undefined;
+      if (paymentProof) {
+        const url = await uploadFile(paymentProof, `payments/${config.slug}`);
+        if (!url) {
+          toast.error("Failed to upload payment screenshot");
+          setSubmitting(false);
+          return;
+        }
+        paymentProofUrl = url;
       }
 
       const res = await fetch("/api/tournament-register", {
@@ -360,7 +716,7 @@ export default function TournamentRegistrationPage() {
           tournamentSlug: config.slug,
           state: vis(fc, "state") ? state : undefined,
           teamName,
-          teamLogoUrl,
+          teamLogoUrl: teamLogoUrl ?? undefined,
           iglName,
           iglId: vis(fc, "iglId") ? iglId : undefined,
           whatsapp: vis(fc, "whatsapp") ? whatsapp : undefined,
@@ -371,23 +727,94 @@ export default function TournamentRegistrationPage() {
           player3Id: vis(fc, "squadIds") ? p3Id : undefined,
           player4Ign: vis(fc, "squadNames") ? p4Ign : undefined,
           player4Id: vis(fc, "squadIds") ? p4Id : undefined,
-          extraPlayers: extraPlayers.length > 0 ? extraPlayers.filter(p => p.ign.trim()) : undefined,
+          extraPlayers: cleanedExtra.length > 0 ? cleanedExtra : undefined,
           utrNumber: vis(fc, "utrNumber") ? utrNumber : undefined,
           paymentProofUrl,
         }),
       });
       if (!res.ok) {
-        const err = await res.json();
+        const err = await res.json().catch(() => ({}));
         toast.error(err.error || "Registration failed");
         setSubmitting(false);
         return;
       }
-      setSubmitted(true);
+
+      const data = (await res.json()) as { registration: SavedRegistrationSummary };
+      setSavedReg(data.registration);
+      hydrateFromValues(data.registration);
+      writeLocalJson(registrationStorageKey(config.slug), {
+        editToken: data.registration.editToken,
+        snapshot: data.registration,
+      });
+      writeLocalJson(SQUAD_PROFILE_STORAGE_KEY, extractSavedSquadProfile(data.registration));
+      setAutoFilledProfile(null);
+      setIsEditing(false);
       toast.success("Registration submitted!");
     } catch {
       toast.error("Network error. Please try again.");
     }
     setSubmitting(false);
+  };
+
+  const handleQuickStateSelect = (chosenState: string) => {
+    setState(chosenState);
+    if (autoFilledProfile) {
+      const updatedProfile: SavedSquadProfile = {
+        ...autoFilledProfile,
+        state: chosenState,
+        updatedAt: Date.now(),
+      };
+      setAutoFilledProfile(updatedProfile);
+      writeLocalJson(SQUAD_PROFILE_STORAGE_KEY, updatedProfile);
+    }
+    setShowStatePrompt(false);
+
+    // Jump straight past all already-filled steps (normally directly to Pay)
+    const nextIdx = activeSteps.findIndex(
+      (s) =>
+        !isStepCompleteForValues(s.key, fc, {
+          state: chosenState,
+          teamName,
+          iglName,
+          iglId,
+          whatsapp,
+          email,
+          p2Ign,
+          p2Id,
+          p3Ign,
+          p3Id,
+          p4Ign,
+          p4Id,
+          utrNumber,
+          hasPaymentProof: paymentProof !== null,
+          declaration,
+        }),
+    );
+    if (nextIdx >= 0) {
+      setStep(nextIdx);
+    }
+  };
+
+  const handleClearSavedProfile = () => {
+    removeLocalKey(SQUAD_PROFILE_STORAGE_KEY);
+    setAutoFilledProfile(null);
+    setState("");
+    setTeamName("");
+    setTeamLogo(null);
+    setExistingTeamLogoUrl(null);
+    setIglName("");
+    setIglId("");
+    setWhatsapp("");
+    setEmail("");
+    setP2Ign("");
+    setP2Id("");
+    setP3Ign("");
+    setP3Id("");
+    setP4Ign("");
+    setP4Id("");
+    setExtraPlayers([]);
+    setStep(0);
+    toast.success("Cleared saved squad profile");
   };
 
   if (loading) {
@@ -417,7 +844,9 @@ export default function TournamentRegistrationPage() {
     );
   }
 
-  if (!config.isActive) {
+  const states = config.stateList.length > 0 ? config.stateList : DEFAULT_STATES;
+
+  if (!config.isActive && !savedReg) {
     return (
       <div className="tp-page" style={themeVars(config.themeColor)}>
         <Particles style={config.particleStyle} color={config.themeColor} />
@@ -425,32 +854,133 @@ export default function TournamentRegistrationPage() {
           <div className="tp-error-card">
             <div className="tp-error-icon">⏰</div>
             <h1>Registration Closed</h1>
-            <p>Registration for <strong>{config.name}</strong> is currently closed.</p>
+            <p>
+              Registration for <strong>{config.name}</strong> is currently closed.
+            </p>
           </div>
         </div>
       </div>
     );
   }
 
-  const states = config.stateList.length > 0 ? config.stateList : ["Arunachal Pradesh", "Assam", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Tripura", "Sikkim"];
+  if (savedReg && !isEditing) {
+    const canEditNow = Boolean(config.isActive && savedReg.canEdit !== false);
+    const statusUpper = (savedReg.status || "PENDING").toUpperCase();
+    const statusLabel =
+      statusUpper === "VERIFIED" ? "Verified" : statusUpper === "REJECTED" ? "Rejected" : "Pending";
+    const badgeClass =
+      statusUpper === "VERIFIED"
+        ? "tp-s-badge verified"
+        : statusUpper === "REJECTED"
+          ? "tp-s-badge rejected"
+          : "tp-s-badge";
+    const rosterRows = [
+      { label: "IGL", ign: savedReg.iglName, id: savedReg.iglId },
+      ...(savedReg.player2Ign || savedReg.player2Id
+        ? [{ label: "Player 2", ign: savedReg.player2Ign, id: savedReg.player2Id }]
+        : []),
+      ...(savedReg.player3Ign || savedReg.player3Id
+        ? [{ label: "Player 3", ign: savedReg.player3Ign, id: savedReg.player3Id }]
+        : []),
+      ...(savedReg.player4Ign || savedReg.player4Id
+        ? [{ label: "Player 4", ign: savedReg.player4Ign, id: savedReg.player4Id }]
+        : []),
+      ...savedReg.extraPlayers.map((ep, idx) => ({
+        label: `Player ${5 + idx} (Sub)`,
+        ign: ep.ign,
+        id: ep.id,
+      })),
+    ];
 
-  if (submitted) {
+    const copyEditLink = () => {
+      if (typeof window === "undefined" || !savedReg.editToken) return;
+      const link = `${window.location.origin}/tournament/${config.slug}?edit=${savedReg.editToken}`;
+      navigator.clipboard.writeText(link);
+      toast.success("Edit roster link copied!");
+    };
+
     return (
       <div className="tp-page" style={themeVars(config.themeColor)}>
         <Particles style={config.particleStyle} color={config.themeColor} />
         <div className="tp-center">
           <div className="tp-success-card">
-            <div className="tp-success-icon">✓</div>
-            <h1>Registration Received!</h1>
-            <p>Thank you <strong>{teamName}</strong></p>
+            <div className="tp-success-icon">{statusUpper === "REJECTED" ? "!" : "✓"}</div>
+            <h1>
+              {statusUpper === "VERIFIED"
+                ? "Registration Verified!"
+                : statusUpper === "REJECTED"
+                  ? "Registration Needs Attention"
+                  : "Registration Received!"}
+            </h1>
+            <p>
+              <strong>{savedReg.teamName}</strong> · {config.name}
+            </p>
+
             <div className="tp-s-rows">
-              <div className="tp-s-row"><span>Team</span><strong>{teamName}</strong></div>
-              {vis(fc, "iglName") && <div className="tp-s-row"><span>IGL</span><strong>{iglName}</strong></div>}
-              {vis(fc, "state") && state && <div className="tp-s-row"><span>State</span><strong>{state}</strong></div>}
-              {vis(fc, "utrNumber") && utrNumber && <div className="tp-s-row"><span>UTR / Ref</span><code className="tp-s-utr">{utrNumber}</code></div>}
-              <div className="tp-s-row"><span>Status</span><span className="tp-s-badge">Pending</span></div>
+              <div className="tp-s-row">
+                <span>Team</span>
+                <strong>{savedReg.teamName}</strong>
+              </div>
+              {vis(fc, "state") && savedReg.state && (
+                <div className="tp-s-row">
+                  <span>State</span>
+                  <strong>{savedReg.state}</strong>
+                </div>
+              )}
+              {vis(fc, "utrNumber") && savedReg.utrNumber && (
+                <div className="tp-s-row">
+                  <span>UTR / Ref</span>
+                  <code className="tp-s-utr">{savedReg.utrNumber}</code>
+                </div>
+              )}
+              <div className="tp-s-row">
+                <span>Status</span>
+                <span className={badgeClass}>{statusLabel}</span>
+              </div>
             </div>
-            <p className="tp-s-note">We&apos;ll verify your registration and confirm via WhatsApp.</p>
+
+            <div className="tp-s-roster">
+              <div className="tp-s-roster-title">Registered Squad</div>
+              {rosterRows.map((p) => (
+                <div key={p.label} className="tp-s-roster-item">
+                  <span>{p.label}</span>
+                  <strong>
+                    {p.ign || "—"}
+                    {p.id ? <code>#{p.id}</code> : null}
+                  </strong>
+                </div>
+              ))}
+            </div>
+
+            {canEditNow ? (
+              <div className="tp-saved-actions">
+                <button
+                  type="button"
+                  className="tp-btn-primary"
+                  onClick={() => {
+                    hydrateFromValues(savedReg);
+                    setStep(0);
+                    setIsEditing(true);
+                  }}
+                >
+                  Edit Roster
+                </button>
+                {savedReg.editToken && (
+                  <button type="button" className="tp-btn-secondary" onClick={copyEditLink}>
+                    Copy Private Edit Link
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="tp-locked-banner">
+                Registration is closed — roster editing is now locked.
+              </div>
+            )}
+
+            <p className="tp-s-note">
+              Saved on this device so you won&apos;t register twice.
+              {statusUpper === "PENDING" ? " We'll confirm verification via WhatsApp." : ""}
+            </p>
           </div>
         </div>
       </div>
@@ -469,32 +999,42 @@ export default function TournamentRegistrationPage() {
 
       <div className="tp-center">
         {/* Banner */}
-        {config.bannerUrl && (
-          <LoadingImage src={config.bannerUrl} alt={config.name} className="tp-banner" />
-        )}
+        {config.bannerUrl && <LoadingImage src={config.bannerUrl} alt={config.name} className="tp-banner" />}
 
         {/* Info Bar */}
         <div className="tp-info-bar">
           {config.prizePool && (
             <>
-              <div className="tp-ib-item"><span className="tp-ib-label">Prize Pool</span><span className="tp-ib-val gold">{config.prizePool}</span></div>
+              <div className="tp-ib-item">
+                <span className="tp-ib-label">Prize Pool</span>
+                <span className="tp-ib-val gold">{config.prizePool}</span>
+              </div>
               <div className="tp-ib-sep" />
             </>
           )}
           {config.entryFee && (
             <>
-              <div className="tp-ib-item"><span className="tp-ib-label">Entry Fee</span><span className="tp-ib-val">{config.entryFee}</span></div>
+              <div className="tp-ib-item">
+                <span className="tp-ib-label">Entry Fee</span>
+                <span className="tp-ib-val">{config.entryFee}</span>
+              </div>
               <div className="tp-ib-sep" />
             </>
           )}
           {config.region && (
             <>
-              <div className="tp-ib-item"><span className="tp-ib-label">Region</span><span className="tp-ib-val">{config.region}</span></div>
+              <div className="tp-ib-item">
+                <span className="tp-ib-label">Region</span>
+                <span className="tp-ib-val">{config.region}</span>
+              </div>
               <div className="tp-ib-sep" />
             </>
           )}
           {config.deadline && (
-            <div className="tp-ib-item"><span className="tp-ib-label">Deadline</span><span className="tp-ib-val">{config.deadline}</span></div>
+            <div className="tp-ib-item">
+              <span className="tp-ib-label">Deadline</span>
+              <span className="tp-ib-val">{config.deadline}</span>
+            </div>
           )}
         </div>
 
@@ -509,25 +1049,39 @@ export default function TournamentRegistrationPage() {
 
         {/* About Section */}
         <div className="tp-about">
-          <h2 className="tp-about-title">{config.name} {config.subtitle && <span>{config.subtitle}</span>}</h2>
+          <h2 className="tp-about-title">
+            {config.name} {config.subtitle && <span>{config.subtitle}</span>}
+          </h2>
           {config.description && <p className="tp-about-text">{config.description}</p>}
           <div className="tp-about-grid">
             {config.prizePool && (
               <div className="tp-about-item">
                 <span className="tp-about-icon">💰</span>
-                <div><strong>Prize Pool</strong><span>{config.prizePool}{config.bonusText ? ` ${config.bonusText}` : ""}</span></div>
+                <div>
+                  <strong>Prize Pool</strong>
+                  <span>
+                    {config.prizePool}
+                    {config.bonusText ? ` ${config.bonusText}` : ""}
+                  </span>
+                </div>
               </div>
             )}
             {config.eligibility && (
               <div className="tp-about-item">
                 <span className="tp-about-icon">📍</span>
-                <div><strong>Eligibility</strong><span>{config.termsEligibility || config.eligibility}</span></div>
+                <div>
+                  <strong>Eligibility</strong>
+                  <span>{config.termsEligibility || config.eligibility}</span>
+                </div>
               </div>
             )}
             {config.termsExtra && (
               <div className="tp-about-item">
                 <span className="tp-about-icon">⚠️</span>
-                <div><strong>Terms</strong><span>{config.termsExtra}</span></div>
+                <div>
+                  <strong>Terms</strong>
+                  <span>{config.termsExtra}</span>
+                </div>
               </div>
             )}
           </div>
@@ -536,29 +1090,83 @@ export default function TournamentRegistrationPage() {
 
         {/* ── Form ── */}
         <div className="tp-card">
-          <h2 className="tp-card-title">Register Your Squad</h2>
+          <h2 className="tp-card-title">{isEditing ? "Edit Your Squad Roster" : "Register Your Squad"}</h2>
+
+          {isEditing && (
+            <div className="tp-autofill-bar">
+              <span>Editing saved team — payment stays verified</span>
+              <div className="tp-autofill-bar-actions">
+                <button
+                  type="button"
+                  className="tp-autofill-link"
+                  onClick={() => {
+                    if (savedReg) hydrateFromValues(savedReg);
+                    setIsEditing(false);
+                    setStep(0);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isEditing && autoFilledProfile && (
+            <div className="tp-autofill-bar">
+              <span>
+                ✓ Squad loaded{autoFilledProfile.teamName ? ` (${autoFilledProfile.teamName})` : ""}
+              </span>
+              <div className="tp-autofill-bar-actions">
+                {step > 0 && (
+                  <button type="button" className="tp-autofill-link" onClick={() => setStep(0)}>
+                    Edit Squad
+                  </button>
+                )}
+                <button type="button" className="tp-autofill-clear" onClick={handleClearSavedProfile}>
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Steps */}
           <div className="tp-steps">
-            {activeStepLabels.map((t, i) => (
-              <div key={i} className={`tp-stp ${i < step ? "done" : ""} ${i === step ? "cur" : ""}`}>
-                <div className="tp-stp-dot">
-                  {i < step ? (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  ) : (
-                    <span>{i + 1}</span>
-                  )}
+            {activeStepLabels.map((t, i) => {
+              const canJump = isEditing || Boolean(autoFilledProfile) || i < step;
+              return (
+                <div
+                  key={t}
+                  className={`tp-stp ${i < step ? "done" : ""} ${i === step ? "cur" : ""}`}
+                  style={canJump ? { cursor: "pointer" } : undefined}
+                  onClick={() => {
+                    if (canJump) setStep(i);
+                  }}
+                >
+                  <div className="tp-stp-dot">
+                    {i < step ? (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    ) : (
+                      <span>{i + 1}</span>
+                    )}
+                  </div>
+                  <span className="tp-stp-label">{t}</span>
                 </div>
-                <span className="tp-stp-label">{t}</span>
-              </div>
-            ))}
-            <div className="tp-stp-track"><div className="tp-stp-fill" style={{ width: `${(step / Math.max(activeSteps.length - 1, 1)) * 100}%` }} /></div>
+              );
+            })}
+            <div className="tp-stp-track">
+              <div className="tp-stp-fill" style={{ width: `${(step / Math.max(activeSteps.length - 1, 1)) * 100}%` }} />
+            </div>
           </div>
 
-          <form onSubmit={(e) => { e.preventDefault(); if (step < activeSteps.length - 1) setStep(step + 1); else handleSubmit(); }}>
-
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (step < activeSteps.length - 1) setStep(step + 1);
+              else handleSubmit();
+            }}
+          >
             {/* ── STEP: Team ── */}
             {activeStepKey === "team" && (
               <div className="tp-form-step">
@@ -566,9 +1174,10 @@ export default function TournamentRegistrationPage() {
                   <div className="tp-field">
                     <FieldLabel text="State" fieldKey="state" fc={fc} />
                     <div className="tp-state-grid">
-                      {states.map(s => (
+                      {states.map((s) => (
                         <button key={s} type="button" className={`tp-st-chip ${state === s ? "sel" : ""}`} onClick={() => setState(s)}>
-                          <span className="tp-st-radio" />{s}
+                          <span className="tp-st-radio" />
+                          {s}
                         </button>
                       ))}
                     </div>
@@ -577,13 +1186,23 @@ export default function TournamentRegistrationPage() {
                 {vis(fc, "teamName") && (
                   <div className="tp-field">
                     <FieldLabel text="Team Name" fieldKey="teamName" fc={fc} />
-                    <input id="tn" className="tp-fi" placeholder="Your squad name" value={teamName} onChange={e => setTeamName(e.target.value)} />
+                    <input id="tn" className="tp-fi" placeholder="Your squad name" value={teamName} onChange={(e) => setTeamName(e.target.value)} />
                   </div>
                 )}
                 {vis(fc, "teamLogo") && (
                   <div className="tp-field">
                     <FieldLabel text="Team Logo" fieldKey="teamLogo" fc={fc} />
-                    <FileZone id="tl" label="Upload logo" hint="PNG, JPG · max 100 MB" accept="image/*" file={teamLogo} onFile={setTeamLogo} maxMB={100} />
+                    <FileZone
+                      id="tl"
+                      label="Upload logo"
+                      hint="PNG, JPG · max 100 MB"
+                      accept="image/*"
+                      file={teamLogo}
+                      onFile={setTeamLogo}
+                      existingUrl={existingTeamLogoUrl}
+                      onClearExisting={() => setExistingTeamLogoUrl(null)}
+                      maxMB={100}
+                    />
                   </div>
                 )}
               </div>
@@ -596,26 +1215,26 @@ export default function TournamentRegistrationPage() {
                   {vis(fc, "iglName") && (
                     <div className="tp-field">
                       <FieldLabel text="In-Game Name" fieldKey="iglName" fc={fc} />
-                      <input className="tp-fi" placeholder="IGN" value={iglName} onChange={e => setIglName(e.target.value)} />
+                      <input className="tp-fi" placeholder="IGN" value={iglName} onChange={(e) => setIglName(e.target.value)} />
                     </div>
                   )}
                   {vis(fc, "iglId") && (
                     <div className="tp-field">
                       <FieldLabel text="BGMI Player ID" fieldKey="iglId" fc={fc} />
-                      <input className="tp-fi" placeholder="Numeric ID" value={iglId} onChange={e => setIglId(e.target.value)} />
+                      <input className="tp-fi" placeholder="Numeric ID" value={iglId} onChange={(e) => setIglId(e.target.value)} />
                     </div>
                   )}
                 </div>
                 {vis(fc, "whatsapp") && (
                   <div className="tp-field">
                     <FieldLabel text="WhatsApp Number" fieldKey="whatsapp" fc={fc} />
-                    <input className="tp-fi" type="tel" placeholder="+91 XXXXX XXXXX" value={whatsapp} onChange={e => setWhatsapp(e.target.value)} />
+                    <input className="tp-fi" type="tel" placeholder="+91 XXXXX XXXXX" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
                   </div>
                 )}
                 {vis(fc, "email") && (
                   <div className="tp-field">
                     <FieldLabel text="Email" fieldKey="email" fc={fc} />
-                    <input className="tp-fi" type="email" placeholder="your@email.com" value={email} onChange={e => setEmail(e.target.value)} />
+                    <input className="tp-fi" type="email" placeholder="your@email.com" value={email} onChange={(e) => setEmail(e.target.value)} />
                   </div>
                 )}
               </div>
@@ -624,29 +1243,39 @@ export default function TournamentRegistrationPage() {
             {activeStepKey === "squad" && (
               <div className="tp-form-step">
                 {/* Max 5 total: IGL + Player 2-4 + 1 sub */}
-                {[{ l: "Player 2", ig: p2Ign, sI: setP2Ign, pi: p2Id, sP: setP2Id },
+                {[
+                  { l: "Player 2", ig: p2Ign, sI: setP2Ign, pi: p2Id, sP: setP2Id },
                   { l: "Player 3", ig: p3Ign, sI: setP3Ign, pi: p3Id, sP: setP3Id },
-                  { l: "Player 4", ig: p4Ign, sI: setP4Ign, pi: p4Id, sP: setP4Id }].map((p, idx) => (
+                  { l: "Player 4", ig: p4Ign, sI: setP4Ign, pi: p4Id, sP: setP4Id },
+                ].map((p, idx) => (
                   <div key={p.l} className="tp-player-block">
                     <span className="tp-pb-label">{p.l}</span>
                     <div className="tp-row2">
                       {vis(fc, "squadNames") && (
-                        <input className="tp-fi" placeholder="In-Game Name" value={p.ig}
-                          onChange={e => {
+                        <input
+                          className="tp-fi"
+                          placeholder="In-Game Name"
+                          value={p.ig}
+                          onChange={(e) => {
                             p.sI(e.target.value);
-                            if (idx === 2 && e.target.value.trim() && extraPlayers.length === 0 && extraPlayers.length < 1) {
+                            if (idx === 2 && e.target.value.trim() && extraPlayers.length === 0) {
                               setExtraPlayers([{ ign: "", id: "" }]);
                             }
-                          }} />
+                          }}
+                        />
                       )}
                       {vis(fc, "squadIds") && (
-                        <input className="tp-fi" placeholder="BGMI ID" value={p.pi}
-                          onChange={e => {
+                        <input
+                          className="tp-fi"
+                          placeholder="BGMI ID"
+                          value={p.pi}
+                          onChange={(e) => {
                             p.sP(e.target.value);
-                            if (idx === 2 && e.target.value.trim() && extraPlayers.length === 0 && extraPlayers.length < 1 && !vis(fc, "squadNames")) {
+                            if (idx === 2 && e.target.value.trim() && extraPlayers.length === 0 && !vis(fc, "squadNames")) {
                               setExtraPlayers([{ ign: "", id: "" }]);
                             }
-                          }} />
+                          }}
+                        />
                       )}
                     </div>
                   </div>
@@ -655,20 +1284,29 @@ export default function TournamentRegistrationPage() {
                   <div key={`extra-${idx}`} className="tp-player-block" style={{ animation: "fadeSlideIn 200ms ease" }}>
                     <div className="tp-pb-label" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                       <span>Player {5 + idx}</span>
-                      <button type="button" onClick={() => setExtraPlayers(prev => prev.filter((_, i) => i !== idx))} style={{ background: "none", border: "none", color: "var(--tp-muted)", fontSize: "12px", cursor: "pointer", padding: "2px 6px", opacity: 0.6 }}>✕</button>
+                      <button
+                        type="button"
+                        onClick={() => setExtraPlayers((prev) => prev.filter((_, i) => i !== idx))}
+                        style={{ background: "none", border: "none", color: "var(--tp-muted)", fontSize: "12px", cursor: "pointer", padding: "2px 6px", opacity: 0.6 }}
+                      >
+                        ✕
+                      </button>
                     </div>
                     <div className="tp-row2">
                       {vis(fc, "squadNames") && (
-                        <input className="tp-fi" placeholder="In-Game Name" value={ep.ign}
-                          onChange={e => {
+                        <input
+                          className="tp-fi"
+                          placeholder="In-Game Name"
+                          value={ep.ign}
+                          onChange={(e) => {
                             const v = e.target.value;
-                            setExtraPlayers(prev => prev.map((p, i) => i === idx ? { ...p, ign: v } : p));
+                            setExtraPlayers((prev) => prev.map((p, i) => (i === idx ? { ...p, ign: v } : p)));
                             if (idx === extraPlayers.length - 1 && v.trim() && extraPlayers.length < 1) {
-                              setExtraPlayers(prev => [...prev, { ign: "", id: "" }]);
+                              setExtraPlayers((prev) => [...prev, { ign: "", id: "" }]);
                             }
                           }}
                           onBlur={() => {
-                            setExtraPlayers(prev => {
+                            setExtraPlayers((prev) => {
                               const cleaned = [...prev];
                               while (cleaned.length > 0 && !cleaned[cleaned.length - 1].ign.trim() && !cleaned[cleaned.length - 1].id.trim()) {
                                 cleaned.pop();
@@ -679,17 +1317,20 @@ export default function TournamentRegistrationPage() {
                         />
                       )}
                       {vis(fc, "squadIds") && (
-                        <input className="tp-fi" placeholder="BGMI ID" value={ep.id}
-                          onChange={e => {
+                        <input
+                          className="tp-fi"
+                          placeholder="BGMI ID"
+                          value={ep.id}
+                          onChange={(e) => {
                             const v = e.target.value;
-                            setExtraPlayers(prev => prev.map((p, i) => i === idx ? { ...p, id: v } : p));
+                            setExtraPlayers((prev) => prev.map((p, i) => (i === idx ? { ...p, id: v } : p)));
                             if (!vis(fc, "squadNames") && idx === extraPlayers.length - 1 && v.trim() && extraPlayers.length < 1) {
-                              setExtraPlayers(prev => [...prev, { ign: "", id: "" }]);
+                              setExtraPlayers((prev) => [...prev, { ign: "", id: "" }]);
                             }
                           }}
                           onBlur={() => {
                             if (!vis(fc, "squadNames")) {
-                              setExtraPlayers(prev => {
+                              setExtraPlayers((prev) => {
                                 const cleaned = [...prev];
                                 while (cleaned.length > 0 && !cleaned[cleaned.length - 1].ign.trim() && !cleaned[cleaned.length - 1].id.trim()) {
                                   cleaned.pop();
@@ -710,7 +1351,9 @@ export default function TournamentRegistrationPage() {
             {activeStepKey === "pay" && (
               <div className="tp-form-step">
                 <h3 className="tp-pay-title">Payment Verification</h3>
-                <p className="tp-pay-instructions">Please pay the entry fee of <strong>{config.entryFee || "the required amount"}</strong> to the official tournament UPI ID / QR Code below.</p>
+                <p className="tp-pay-instructions">
+                  Please pay the entry fee of <strong>{config.entryFee || "the required amount"}</strong> to the official tournament UPI ID / QR Code below.
+                </p>
 
                 {/* QR */}
                 {(config.qrImageUrl || config.upiId) && (
@@ -724,12 +1367,23 @@ export default function TournamentRegistrationPage() {
                       {config.upiId && (
                         <div className="tp-qr-upi-row">
                           <code>{config.upiId}</code>
-                          <button type="button" className="tp-copy-btn" onClick={() => { navigator.clipboard.writeText(config.upiId!); toast.success("Copied!"); }}>
+                          <button
+                            type="button"
+                            className="tp-copy-btn"
+                            onClick={() => {
+                              navigator.clipboard.writeText(config.upiId!);
+                              toast.success("Copied!");
+                            }}
+                          >
                             Copy
                           </button>
                         </div>
                       )}
-                      {config.entryFee && <span className="tp-qr-amt">Amount: <strong>{config.entryFee}</strong></span>}
+                      {config.entryFee && (
+                        <span className="tp-qr-amt">
+                          Amount: <strong>{config.entryFee}</strong>
+                        </span>
+                      )}
                     </div>
                   </div>
                 )}
@@ -758,7 +1412,7 @@ export default function TournamentRegistrationPage() {
                       value={utrNumber}
                       maxLength={12}
                       inputMode="numeric"
-                      onChange={e => setUtrNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                      onChange={(e) => setUtrNumber(e.target.value.replace(/\D/g, "").slice(0, 12))}
                     />
                     <div className="tp-utr-counter-row">
                       <span className="tp-utr-pending">Must be 12 digits</span>
@@ -775,23 +1429,48 @@ export default function TournamentRegistrationPage() {
                 )}
 
                 <label className="tp-decl">
-                  <input type="checkbox" checked={declaration} onChange={e => setDeclaration(e.target.checked)} />
+                  <input type="checkbox" checked={declaration} onChange={(e) => setDeclaration(e.target.checked)} />
                   <span className="tp-decl-box" />
-                  <span className="tp-decl-text">I confirm all details are accurate and all players are eligible representatives of the selected state. False info may lead to disqualification.</span>
+                  <span className="tp-decl-text">
+                    I confirm all details are accurate and all players are eligible representatives of the selected state. False info may lead to disqualification.
+                  </span>
                 </label>
+              </div>
+            )}
+
+            {/* Hints when disabled */}
+            {!canNextForStep() && getStepHints().length > 0 && shaking && (
+              <div className="tp-hints">
+                {getStepHints().map((h) => (
+                  <span key={h} className="tp-hint">
+                    • {h}
+                  </span>
+                ))}
               </div>
             )}
 
             {/* Nav */}
             <div className="tp-form-btns">
-              {step > 0 && <button type="button" className="tp-btn-secondary" onClick={() => setStep(step - 1)}>← Back</button>}
-              <div style={{ position: 'relative', flex: 1 }}>
-                <button type="submit" className={`tp-btn-primary ${!canNextForStep() ? "off" : ""}`} disabled={!canNextForStep() || submitting} style={{ width: '100%' }}>
-                  {submitting ? "Submitting…" : step < activeSteps.length - 1 ? "Continue →" : "Submit Registration"}
+              {step > 0 && (
+                <button type="button" className="tp-btn-secondary" onClick={() => setStep(step - 1)}>
+                  ← Back
+                </button>
+              )}
+              <div style={{ position: "relative", flex: 1 }}>
+                <button type="submit" className={`tp-btn-primary ${!canNextForStep() ? "off" : ""}`} disabled={!canNextForStep() || submitting} style={{ width: "100%" }}>
+                  {submitting
+                    ? isEditing
+                      ? "Saving…"
+                      : "Submitting…"
+                    : step < activeSteps.length - 1
+                      ? "Continue →"
+                      : isEditing
+                        ? "Save Roster Changes"
+                        : "Submit Registration"}
                 </button>
                 {!canNextForStep() && !submitting && (
                   <div
-                    style={{ position: 'absolute', inset: 0, cursor: 'pointer', zIndex: 2 }}
+                    style={{ position: "absolute", inset: 0, cursor: "pointer", zIndex: 2 }}
                     onClick={() => {
                       setShaking(true);
                       setTimeout(() => setShaking(false), 600);
@@ -827,27 +1506,80 @@ export default function TournamentRegistrationPage() {
           </div>
         )}
 
-        {config.footerText && (
-          <footer className="tp-foot">{config.footerText}</footer>
-        )}
+        {config.footerText && <footer className="tp-foot">{config.footerText}</footer>}
       </div>
+
+      {/* ── Quick State Selection Popup (for returning saved squads missing State) ── */}
+      {showStatePrompt && (
+        <div className="tp-utr-modal-overlay" onClick={() => setShowStatePrompt(false)}>
+          <div className="tp-utr-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="tp-utr-modal-head">
+              <div>
+                <h3 className="tp-utr-modal-title">Select Your State</h3>
+                <p className="tp-utr-modal-sub">
+                  Squad <strong>{teamName || "roster"}</strong> loaded from your last registration — pick a state to continue in 1 tap.
+                </p>
+              </div>
+              <button type="button" className="tp-utr-modal-close" onClick={() => setShowStatePrompt(false)} aria-label="Close">
+                ✕
+              </button>
+            </div>
+            <div className="tp-utr-modal-body">
+              <div className="tp-state-grid">
+                {states.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={`tp-st-chip ${state === s ? "sel" : ""}`}
+                    onClick={() => handleQuickStateSelect(s)}
+                  >
+                    <span className="tp-st-radio" />
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="tp-utr-modal-foot">
+              <button
+                type="button"
+                className="tp-btn-secondary"
+                style={{ width: "100%" }}
+                onClick={() => {
+                  setShowStatePrompt(false);
+                  setStep(0);
+                }}
+              >
+                Edit Full Squad Form Instead
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── UTR Visual Guide Modal ── */}
       {showUtrHelp && (
         <div className="tp-utr-modal-overlay" onClick={() => setShowUtrHelp(false)}>
-          <div className="tp-utr-modal-card" onClick={e => e.stopPropagation()}>
+          <div className="tp-utr-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="tp-utr-modal-head">
               <div>
                 <h3 className="tp-utr-modal-title">12-Digit UPI Transaction ID</h3>
                 <p className="tp-utr-modal-sub">Look for the 12 digits shown on your receipt</p>
               </div>
-              <button type="button" className="tp-utr-modal-close" onClick={() => setShowUtrHelp(false)} aria-label="Close">✕</button>
+              <button type="button" className="tp-utr-modal-close" onClick={() => setShowUtrHelp(false)} aria-label="Close">
+                ✕
+              </button>
             </div>
             <div className="tp-utr-modal-body">
               <div className="tp-utr-app-bar">
-                <span className="tp-app-tag"><b>GPay:</b> UPI transaction ID</span>
-                <span className="tp-app-tag"><b>PhonePe:</b> UTR</span>
-                <span className="tp-app-tag"><b>Paytm:</b> UPI Ref No.</span>
+                <span className="tp-app-tag">
+                  <b>GPay:</b> UPI transaction ID
+                </span>
+                <span className="tp-app-tag">
+                  <b>PhonePe:</b> UTR
+                </span>
+                <span className="tp-app-tag">
+                  <b>Paytm:</b> UPI Ref No.
+                </span>
               </div>
               <div className="tp-utr-sample-wrap">
                 {/* eslint-disable-next-line @next/next/no-img-element */}

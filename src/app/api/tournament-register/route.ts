@@ -1,142 +1,270 @@
+import { randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import {
+  normalizeFieldConfig,
+  sanitizeExtraPlayers,
+  SavedRegistrationSummary,
+  validateRegistrationFields,
+} from "@/lib/registrationValidation";
 
-/* ── Field config helpers ── */
-type FieldVisibility = "required" | "optional" | "hidden";
-
-interface FieldConfig {
-  state: FieldVisibility;
-  teamName: FieldVisibility;
-  teamLogo: FieldVisibility;
-  iglName: FieldVisibility;
-  iglId: FieldVisibility;
-  whatsapp: FieldVisibility;
-  email: FieldVisibility;
-  squadNames: FieldVisibility;
-  squadIds: FieldVisibility;
-  utrNumber: FieldVisibility;
-  paymentProof: FieldVisibility;
-}
-
-const DEFAULT_FC: FieldConfig = {
-  state: "required",
-  teamName: "required",
-  teamLogo: "optional",
-  iglName: "required",
-  iglId: "required",
-  whatsapp: "required",
-  email: "required",
-  squadNames: "required",
-  squadIds: "required",
-  utrNumber: "required",
-  paymentProof: "required",
+type RegistrationRecord = {
+  id: string;
+  status: string;
+  editToken: string | null;
+  state: string | null;
+  teamName: string;
+  teamLogoUrl: string | null;
+  iglName: string;
+  iglId: string | null;
+  whatsapp: string | null;
+  email: string | null;
+  player2Ign: string | null;
+  player2Id: string | null;
+  player3Ign: string | null;
+  player3Id: string | null;
+  player4Ign: string | null;
+  player4Id: string | null;
+  extraPlayers: unknown;
+  utrNumber: string | null;
+  paymentProofUrl: string | null;
+  createdAt: Date;
+  updatedAt: Date;
 };
 
-function getFC(raw: Record<string, string> | null | undefined): FieldConfig {
-  if (!raw) return { ...DEFAULT_FC };
-  const result = { ...DEFAULT_FC };
-  for (const key of Object.keys(DEFAULT_FC) as (keyof FieldConfig)[]) {
-    if (raw[key] === "required" || raw[key] === "optional" || raw[key] === "hidden") {
-      result[key] = raw[key] as FieldVisibility;
-    }
-  }
-  return result;
+function serializeRegistration(
+  reg: RegistrationRecord,
+  canEdit: boolean,
+): SavedRegistrationSummary {
+  return {
+    id: reg.id,
+    status: reg.status,
+    editToken: reg.editToken ?? "",
+    canEdit,
+    state: reg.state,
+    teamName: reg.teamName,
+    teamLogoUrl: reg.teamLogoUrl,
+    iglName: reg.iglName,
+    iglId: reg.iglId,
+    whatsapp: reg.whatsapp,
+    email: reg.email,
+    player2Ign: reg.player2Ign,
+    player2Id: reg.player2Id,
+    player3Ign: reg.player3Ign,
+    player3Id: reg.player3Id,
+    player4Ign: reg.player4Ign,
+    player4Id: reg.player4Id,
+    extraPlayers: sanitizeExtraPlayers(reg.extraPlayers),
+    utrNumber: reg.utrNumber,
+    paymentProofUrl: reg.paymentProofUrl,
+    createdAt: reg.createdAt.toISOString(),
+    updatedAt: reg.updatedAt.toISOString(),
+  };
 }
 
-function isRequired(fc: FieldConfig, key: keyof FieldConfig) { return fc[key] === "required"; }
+function buildRosterData(body: Record<string, unknown>) {
+  const cleanOpt = (v: unknown) =>
+    typeof v === "string" && v.trim() ? v.trim() : null;
+  const cleanedExtra = sanitizeExtraPlayers(body.extraPlayers);
 
-// POST — submit a registration (public, no auth required)
-export async function POST(req: NextRequest) {
+  return {
+    state: cleanOpt(body.state),
+    teamName: typeof body.teamName === "string" ? body.teamName.trim() : "",
+    iglName: typeof body.iglName === "string" ? body.iglName.trim() : "",
+    iglId: cleanOpt(body.iglId),
+    whatsapp: cleanOpt(body.whatsapp),
+    email: cleanOpt(body.email),
+    player2Ign: cleanOpt(body.player2Ign),
+    player2Id: cleanOpt(body.player2Id),
+    player3Ign: cleanOpt(body.player3Ign),
+    player3Id: cleanOpt(body.player3Id),
+    player4Ign: cleanOpt(body.player4Ign),
+    player4Id: cleanOpt(body.player4Id),
+    extraPlayers:
+      cleanedExtra.length > 0
+        ? (cleanedExtra as unknown as Prisma.InputJsonValue)
+        : Prisma.DbNull,
+  };
+}
+
+// GET — fetch an existing registration by its private editToken + tournament slug
+export async function GET(req: NextRequest) {
   try {
-    const body = await req.json();
-    const {
-      tournamentSlug,
-      state,
-      teamName,
-      teamLogoUrl,
-      iglName,
-      iglId,
-      whatsapp,
-      email,
-      player2Ign,
-      player2Id,
-      player3Ign,
-      player3Id,
-      player4Ign,
-      player4Id,
-      extraPlayers,
-      utrNumber,
-      paymentProofUrl,
-    } = body;
-
-    if (!tournamentSlug || !teamName || !iglName) {
-      return Response.json({ error: "Missing required fields (tournamentSlug, teamName, iglName)" }, { status: 400 });
+    const slug = req.nextUrl.searchParams.get("slug")?.trim() ?? "";
+    const editToken = req.nextUrl.searchParams.get("editToken")?.trim() ?? "";
+    if (!slug || !editToken) {
+      return Response.json(
+        { error: "slug and editToken are required" },
+        { status: 400 },
+      );
     }
 
-    // Find tournament + its field config
+    const reg = await prisma.tournamentRegistration.findFirst({
+      where: {
+        editToken,
+        tournament: { slug },
+      },
+      include: {
+        tournament: { select: { isActive: true } },
+      },
+    });
+
+    if (!reg) {
+      return Response.json({ error: "Registration not found" }, { status: 404 });
+    }
+
+    return Response.json({
+      registration: serializeRegistration(reg, reg.tournament.isActive),
+    });
+  } catch (err) {
+    console.error("Registration lookup error:", err);
+    return Response.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
+
+// POST — submit a new registration (public, returns private editToken)
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const tournamentSlug =
+      typeof body.tournamentSlug === "string" ? body.tournamentSlug.trim() : "";
+
+    if (!tournamentSlug) {
+      return Response.json(
+        { error: "Missing tournamentSlug" },
+        { status: 400 },
+      );
+    }
+
     const tournament = await prisma.tournamentPage.findUnique({
       where: { slug: tournamentSlug },
       select: { id: true, isActive: true, fieldConfig: true },
     });
-    if (!tournament) return Response.json({ error: "Tournament not found" }, { status: 404 });
-    if (!tournament.isActive) return Response.json({ error: "Registration is closed" }, { status: 400 });
+    if (!tournament) {
+      return Response.json({ error: "Tournament not found" }, { status: 404 });
+    }
+    if (!tournament.isActive) {
+      return Response.json({ error: "Registration is closed" }, { status: 400 });
+    }
 
-    const fc = getFC(tournament.fieldConfig as Record<string, string> | null);
+    const fc = normalizeFieldConfig(
+      tournament.fieldConfig as Record<string, string> | null,
+    );
+    const check = validateRegistrationFields(body, fc, "create");
+    if (!check.ok) {
+      return Response.json(
+        { error: check.error || "Invalid registration data" },
+        { status: 400 },
+      );
+    }
 
-    // Validate based on field config
-    if (isRequired(fc, "state") && !state) {
-      return Response.json({ error: "State is required" }, { status: 400 });
-    }
-    if (isRequired(fc, "iglId") && !iglId) {
-      return Response.json({ error: "BGMI Player ID is required" }, { status: 400 });
-    }
-    if (isRequired(fc, "whatsapp") && (!whatsapp || whatsapp.trim().length < 10)) {
-      return Response.json({ error: "WhatsApp number is required" }, { status: 400 });
-    }
-    if (isRequired(fc, "email") && (!email || !email.includes("@"))) {
-      return Response.json({ error: "Valid email is required" }, { status: 400 });
-    }
-    if (isRequired(fc, "squadNames")) {
-      if (!player2Ign || !player3Ign || !player4Ign) {
-        return Response.json({ error: "All squad member names are required" }, { status: 400 });
-      }
-    }
-    if (isRequired(fc, "squadIds")) {
-      if (!player2Id || !player3Id || !player4Id) {
-        return Response.json({ error: "All squad member IDs are required" }, { status: 400 });
-      }
-    }
-    if (isRequired(fc, "utrNumber")) {
-      if (!utrNumber || !/^\d{12}$/.test(utrNumber)) {
-        return Response.json({ error: "Valid 12-digit UTR required" }, { status: 400 });
-      }
-    }
+    const rosterData = buildRosterData(body);
+    const editToken = randomBytes(24).toString("hex");
+    const teamLogoUrl =
+      typeof body.teamLogoUrl === "string" && body.teamLogoUrl.trim()
+        ? body.teamLogoUrl.trim()
+        : null;
+    const utrNumber =
+      typeof body.utrNumber === "string" && body.utrNumber.trim()
+        ? body.utrNumber.trim()
+        : null;
+    const paymentProofUrl =
+      typeof body.paymentProofUrl === "string" && body.paymentProofUrl.trim()
+        ? body.paymentProofUrl.trim()
+        : null;
 
     const registration = await prisma.tournamentRegistration.create({
       data: {
         tournamentId: tournament.id,
-        state: state || null,
-        teamName,
-        teamLogoUrl: teamLogoUrl || null,
-        iglName,
-        iglId: iglId || null,
-        whatsapp: whatsapp || null,
-        email: email || null,
-        player2Ign: player2Ign || null,
-        player2Id: player2Id || null,
-        player3Ign: player3Ign || null,
-        player3Id: player3Id || null,
-        player4Ign: player4Ign || null,
-        player4Id: player4Id || null,
-        extraPlayers: Array.isArray(extraPlayers) && extraPlayers.length > 0 ? extraPlayers.slice(0, 1) : undefined,
-        utrNumber: utrNumber || null,
-        paymentProofUrl: paymentProofUrl || null,
+        ...rosterData,
+        teamLogoUrl,
+        utrNumber,
+        paymentProofUrl,
+        editToken,
       },
     });
 
-    return Response.json({ registration: { id: registration.id, status: registration.status } }, { status: 201 });
+    return Response.json(
+      { registration: serializeRegistration(registration, true) },
+      { status: 201 },
+    );
   } catch (err) {
     console.error("Registration error:", err);
+    return Response.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
+
+// PATCH — update an existing team's roster while registration remains open
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const tournamentSlug =
+      typeof body.tournamentSlug === "string" ? body.tournamentSlug.trim() : "";
+    const editToken =
+      typeof body.editToken === "string" ? body.editToken.trim() : "";
+
+    if (!tournamentSlug || !editToken) {
+      return Response.json(
+        { error: "Missing tournamentSlug or editToken" },
+        { status: 400 },
+      );
+    }
+
+    const existing = await prisma.tournamentRegistration.findFirst({
+      where: {
+        editToken,
+        tournament: { slug: tournamentSlug },
+      },
+      include: {
+        tournament: {
+          select: { id: true, isActive: true, fieldConfig: true },
+        },
+      },
+    });
+
+    if (!existing) {
+      return Response.json({ error: "Registration not found" }, { status: 404 });
+    }
+    if (!existing.tournament.isActive) {
+      return Response.json(
+        { error: "Registration is closed — roster editing is locked" },
+        { status: 403 },
+      );
+    }
+
+    const fc = normalizeFieldConfig(
+      existing.tournament.fieldConfig as Record<string, string> | null,
+    );
+    const check = validateRegistrationFields(body, fc, "edit");
+    if (!check.ok) {
+      return Response.json(
+        { error: check.error || "Invalid roster update" },
+        { status: 400 },
+      );
+    }
+
+    const rosterData = buildRosterData(body);
+    let nextLogoUrl = existing.teamLogoUrl;
+    if (body.teamLogoUrl === null) {
+      nextLogoUrl = null;
+    } else if (typeof body.teamLogoUrl === "string") {
+      nextLogoUrl = body.teamLogoUrl.trim() || null;
+    }
+
+    const updated = await prisma.tournamentRegistration.update({
+      where: { id: existing.id },
+      data: {
+        ...rosterData,
+        teamLogoUrl: nextLogoUrl,
+      },
+    });
+
+    return Response.json({
+      registration: serializeRegistration(updated, existing.tournament.isActive),
+    });
+  } catch (err) {
+    console.error("Roster update error:", err);
     return Response.json({ error: "Internal server error" }, { status: 500 });
   }
 }

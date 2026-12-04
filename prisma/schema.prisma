@@ -148,11 +148,13 @@ model TournamentRegistration {
   player4Ign    String?        @map("player4_ign")
   player4Id     String?        @map("player4_id")
   extraPlayers  Json?          @map("extra_players")     // [{ign: string, id: string}] for players 5+
-  utrNumber     String?        @map("utr_number")
-  paymentProofUrl String?      @map("payment_proof_url")
-  status        String         @default("PENDING")       // PENDING | VERIFIED | REJECTED
-  createdAt     DateTime       @default(now()) @map("created_at")
-  tournament    TournamentPage @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  utrNumber       String?        @map("utr_number")
+  paymentProofUrl String?        @map("payment_proof_url")
+  status          String         @default("PENDING")       // PENDING | VERIFIED | REJECTED
+  editToken       String?        @unique @map("edit_token")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at")
+  tournament      TournamentPage @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
 
   @@map("tournament_registrations")
 }
