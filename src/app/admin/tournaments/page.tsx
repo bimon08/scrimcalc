@@ -2,7 +2,7 @@
 
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { authFetch } from "@/lib/authFetch";
 import { Crown, ChevronLeft, Plus, Trash2, ExternalLink, Copy, Edit3, Eye, EyeOff, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -324,8 +324,24 @@ function TournamentEditor({
     ? { ...DEFAULT_FIELD_CONFIG, ...(initial.fieldConfig as Partial<FieldConfig>) }
     : { ...DEFAULT_FIELD_CONFIG };
   const [fieldConfig, setFieldConfig] = useState<FieldConfig>(initFC);
-  const setFieldVis = (key: keyof FieldConfig, val: FieldVisibility) =>
+  const fcTouchedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isNew) return;
+    authFetch("/api/profile/defaults")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.defaultFieldConfig && !fcTouchedRef.current) {
+          setFieldConfig({ ...DEFAULT_FIELD_CONFIG, ...d.defaultFieldConfig });
+        }
+      })
+      .catch(() => {});
+  }, [isNew]);
+
+  const setFieldVis = (key: keyof FieldConfig, val: FieldVisibility) => {
+    fcTouchedRef.current = true;
     setFieldConfig(prev => ({ ...prev, [key]: val }));
+  };
 
   const handleSave = async () => {
     if (!slug.trim() || !name.trim()) { toast.error("Slug and name are required"); return; }

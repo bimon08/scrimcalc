@@ -1,7 +1,9 @@
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@root/auth";
 import { uniqueSlug } from "@/lib/slugify";
+import { normalizeFieldConfig } from "@/lib/registrationValidation";
 
 /** Get the current user's ID + subscription status (active = admin OR unexpired sub/trial) */
 async function getActiveUser() {
@@ -66,12 +68,26 @@ export async function POST(req: NextRequest) {
     if (existing) return Response.json({ error: "Slug already exists" }, { status: 409 });
   }
 
+  let defaultFieldConfig: Prisma.InputJsonValue | undefined;
+  if (rest.fieldConfig === undefined) {
+    const ownerPrefs = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { defaultFieldConfig: true },
+    });
+    if (ownerPrefs?.defaultFieldConfig) {
+      defaultFieldConfig = normalizeFieldConfig(
+        ownerPrefs.defaultFieldConfig as Record<string, string>,
+      ) as unknown as Prisma.InputJsonValue;
+    }
+  }
+
   const page = await prisma.tournamentPage.create({
     data: {
       slug,
       name,
       userId: user.id,
       savedTournamentId: savedTournamentId || null,
+      ...(defaultFieldConfig ? { fieldConfig: defaultFieldConfig } : {}),
       ...rest,
     },
   });

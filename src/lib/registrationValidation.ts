@@ -58,6 +58,55 @@ export const DEFAULT_FIELD_CONFIG: FieldConfig = {
   paymentProof: "required",
 };
 
+export interface RegistrationStepFieldGroup {
+  step: number;
+  label: string;
+  emoji: string;
+  fields: readonly { key: keyof FieldConfig; label: string }[];
+}
+
+export const REGISTRATION_STEP_FIELDS: readonly RegistrationStepFieldGroup[] = [
+  {
+    step: 0,
+    label: "Step 1 — Team",
+    emoji: "🏷️",
+    fields: [
+      { key: "state", label: "State / Region" },
+      { key: "teamName", label: "Team Name" },
+      { key: "teamLogo", label: "Team Logo" },
+    ],
+  },
+  {
+    step: 1,
+    label: "Step 2 — Leader",
+    emoji: "👑",
+    fields: [
+      { key: "iglName", label: "In-Game Name (IGN)" },
+      { key: "iglId", label: "Player ID" },
+      { key: "whatsapp", label: "WhatsApp Number" },
+      { key: "email", label: "Email Address" },
+    ],
+  },
+  {
+    step: 2,
+    label: "Step 3 — Squad",
+    emoji: "👥",
+    fields: [
+      { key: "squadNames", label: "Member Names" },
+      { key: "squadIds", label: "Member IDs" },
+    ],
+  },
+  {
+    step: 3,
+    label: "Step 4 — Payment",
+    emoji: "💳",
+    fields: [
+      { key: "utrNumber", label: "UTR Number" },
+      { key: "paymentProof", label: "Payment Screenshot" },
+    ],
+  },
+];
+
 /** Normalize arbitrary persisted fieldConfig JSON into a complete FieldConfig. */
 export function normalizeFieldConfig(
   raw: Record<string, string> | null | undefined,

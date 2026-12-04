@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/authFetch";
+import { DEFAULT_FIELD_CONFIG, REGISTRATION_STEP_FIELDS } from "@/lib/registrationValidation";
 
 /* ═══════════════════════════ Types ═══════════════════════════ */
 
@@ -87,40 +88,6 @@ const PARTICLE_OPTIONS = [
   { value: "petals", label: "🌸 Petals" },
   { value: "snow", label: "❄️ Snow" },
   { value: "none", label: "None" },
-];
-
-const STEP_FIELDS = [
-  {
-    step: 0, label: "Step 1 — Team", emoji: "🏷️",
-    fields: [
-      { key: "state", label: "State / Region" },
-      { key: "teamName", label: "Team Name" },
-      { key: "teamLogo", label: "Team Logo" },
-    ],
-  },
-  {
-    step: 1, label: "Step 2 — Leader", emoji: "👑",
-    fields: [
-      { key: "iglName", label: "In-Game Name (IGN)" },
-      { key: "iglId", label: "Player ID" },
-      { key: "whatsapp", label: "WhatsApp Number" },
-      { key: "email", label: "Email Address" },
-    ],
-  },
-  {
-    step: 2, label: "Step 3 — Squad", emoji: "👥",
-    fields: [
-      { key: "squadNames", label: "Member Names" },
-      { key: "squadIds", label: "Member IDs" },
-    ],
-  },
-  {
-    step: 3, label: "Step 4 — Payment", emoji: "💳",
-    fields: [
-      { key: "utrNumber", label: "UTR Number" },
-      { key: "paymentProof", label: "Payment Screenshot" },
-    ],
-  },
 ];
 
 type Tab = "submissions" | "settings" | "link";
@@ -549,9 +516,9 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
               <SectionCard title="Form Fields">
                 <p className="text-[10px] mb-3" style={{ color: "rgba(196,181,253,0.35)" }}>Control what teams must fill in — organized by registration steps</p>
                 <div className="space-y-3">
-                  {STEP_FIELDS.map(group => {
+                  {REGISTRATION_STEP_FIELDS.map(group => {
                     // Check if entire step is hidden
-                    const allHidden = group.fields.every(f => (page.fieldConfig?.[f.key] || "required") === "hidden");
+                    const allHidden = group.fields.every(f => (page.fieldConfig?.[f.key] || DEFAULT_FIELD_CONFIG[f.key]) === "hidden");
                     return (
                       <div key={group.step} className="rounded-xl overflow-hidden" style={{ background: allHidden ? "rgba(239,68,68,0.04)" : "rgba(139,92,246,0.04)", border: `1px solid ${allHidden ? "rgba(239,68,68,0.15)" : "rgba(139,92,246,0.1)"}` }}>
                         {/* Step header */}
@@ -565,7 +532,7 @@ export default function RegistrationManager({ tournamentId, tournamentName, onCl
                         {/* Fields */}
                         <div className="px-3 pb-2.5 space-y-0.5">
                           {group.fields.map(f => {
-                            const val = page.fieldConfig?.[f.key] || "required";
+                            const val = page.fieldConfig?.[f.key] || DEFAULT_FIELD_CONFIG[f.key];
                             return (
                               <div key={f.key} className="flex items-center justify-between py-1.5">
                                 <span className="text-[11px] font-medium" style={{ color: val === "hidden" ? "rgba(196,181,253,0.25)" : "rgba(255,255,255,0.8)" }}>{f.label}</span>

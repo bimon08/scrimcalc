@@ -24,6 +24,7 @@ model User {
   isTrial         Boolean   @default(true) @map("is_trial") // true = free trial, false = paid plan
   rules           String[]  @default([])
   sharedCodes     String[]  @default([]) @map("shared_codes")
+  defaultFieldConfig Json?  @map("default_field_config")
   createdAt       DateTime  @default(now()) @map("created_at")
   wallets         Wallet[]
   savedTournaments SavedTournament[]

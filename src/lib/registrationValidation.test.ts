@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_FIELD_CONFIG,
+  REGISTRATION_STEP_FIELDS,
   extractSavedSquadProfile,
   normalizeFieldConfig,
   registrationStorageKey,
@@ -80,5 +81,11 @@ describe("registrationValidation", () => {
     assert.equal(resolveSavedStateForTournament(profile.state, ["Assam", "Manipur"]), "Assam");
     assert.equal(resolveSavedStateForTournament(profile.state, ["Delhi", "Punjab"]), "");
     assert.equal(resolveSavedStateForTournament("", ["Assam", "Manipur"]), "");
+  });
+
+  it("keeps REGISTRATION_STEP_FIELDS aligned with all keys of DEFAULT_FIELD_CONFIG", () => {
+    const keys = REGISTRATION_STEP_FIELDS.flatMap((g) => g.fields.map((f) => f.key));
+    assert.equal(keys.length, Object.keys(DEFAULT_FIELD_CONFIG).length);
+    assert.deepEqual(new Set(keys), new Set(Object.keys(DEFAULT_FIELD_CONFIG)));
   });
 });
