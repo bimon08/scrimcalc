@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/resolveAuth";
 import { normalizePhoneKey } from "@/lib/phone";
+import { hydrateSingleSavedTournament } from "@/lib/registrationTeamSync.server";
 
 // POST /api/tournaments/[id]/bookings/auto
 // Loops through all teams, finds wallets by leader phone, creates PENDING bookings.
@@ -16,8 +17,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   });
   if (!tournament) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const data = tournament.data as { teams?: { phone?: string; name?: string }[] };
-  const teams = data.teams ?? [];
+  const hydrated = await hydrateSingleSavedTournament(tournament);
+  const teams = hydrated.teams ?? [];
 
   const phonesWithTeam = teams
     .map(t => ({ phone: normalizePhoneKey(t.phone), name: t.name ?? "" }))

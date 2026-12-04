@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { Team } from "./types";
 import { formatStoredPhone, isSamePhone, normalizePhoneKey, toWhatsAppNumber } from "./phone";
 import {
+  StoredTeamEntry,
   SyncRegistrationRecord,
-  syncAllVerifiedRegistrationsToTeams,
-  syncVerifiedRegistrationToTeams,
+  SyncRegistrationWithIds,
+  applyRegistrationStatusChangeToStoredTeams,
+  buildRegistrationUpdateFromTeam,
+  dehydrateTeamForStorage,
+  deterministicTeamIdForReg,
+  hydrateTournamentTeams,
 } from "./registrationTeamSync";
-
-let seq = 0;
-const nextId = () => `gen-${++seq}`;
 
 function makeReg(
   overrides: Partial<SyncRegistrationRecord> & { id: string; teamName: string },
@@ -57,9 +59,44 @@ describe("phone helpers", () => {
   });
 });
 
-describe("registrationTeamSync", () => {
-  it("adds a verified registration to the tournament team list with roster and logo", () => {
-    seq = 0;
+describe("single-storage registrationTeamSync", () => {
+  it("dehydrates registration-linked teams to minimal link metadata while preserving manual teams", () => {
+    const regTeam: Team = {
+      id: "reg_r1",
+      registrationId: "r1",
+      name: "Team Alpha",
+      captain: "AlphaIGL",
+      phone: "9876543210",
+      players: ["AlphaIGL", "P2", "P3", "P4"],
+      logo: "https://cdn.example/alpha.png",
+      group: "A",
+      out: true,
+      tags: ["alpha"],
+      editedAt: "2026-12-01T12:00:00.000Z",
+    };
+    const manualTeam: Team = {
+      id: "m1",
+      name: "Manual Squad",
+      phone: "9111111111",
+      players: ["M1", "M2"],
+    };
+
+    assert.deepEqual(dehydrateTeamForStorage(regTeam), {
+      id: "reg_r1",
+      registrationId: "r1",
+      out: true,
+      group: "A",
+      tags: ["alpha"],
+    });
+    assert.deepEqual(dehydrateTeamForStorage(manualTeam), {
+      id: "m1",
+      name: "Manual Squad",
+      phone: "9111111111",
+      players: ["M1", "M2"],
+    });
+  });
+
+  it("hydrates teams on read from TournamentRegistration without duplicating stored fields", () => {
     const reg = makeReg({
       id: "reg-1",
       teamName: "Team Alpha",
@@ -72,72 +109,40 @@ describe("registrationTeamSync", () => {
       extraPlayers: [{ ign: "SubPlayer", id: "5001" }],
     });
 
-    const res = syncVerifiedRegistrationToTeams([], reg, [reg], { generateId: nextId });
-    assert.equal(res.changed, true);
-    assert.equal(res.action, "added");
-    assert.equal(res.teams.length, 1);
-    assert.deepEqual(res.teams[0], {
-      id: "gen-1",
+    const stored: StoredTeamEntry[] = [
+      { id: "slot-1", registrationId: "reg-1", group: "B", out: false },
+    ];
+
+    const hydrated = hydrateTournamentTeams(stored, [reg]);
+    assert.equal(hydrated.length, 1);
+    assert.deepEqual(hydrated[0], {
+      id: "slot-1",
       name: "Team Alpha",
       captain: "AlphaIGL",
       phone: "9876543210",
       players: ["AlphaIGL", "PlayerTwo", "PlayerFour", "SubPlayer"],
       logo: "https://cdn.example/alpha.png",
       out: false,
+      group: "B",
       registrationId: "reg-1",
     });
   });
 
-  it("replaces an existing manual or cloned team when phone numbers clash", () => {
-    const existing: Team[] = [
-      {
-        id: "manual-1",
-        name: "Old Cloned Team",
-        phone: "+91 98765-43210",
-        players: ["Old1", "Old2"],
-        out: true,
-        group: "A",
-        tags: ["legacy"],
-        logo: "data:image/png;base64,old",
-      },
-      {
-        id: "manual-2",
-        name: "Other Squad",
-        phone: "9111111111",
-        players: ["X1"],
-        out: false,
-      },
-    ];
-
+  it("auto-appends verified registrations not yet linked in stored teams using deterministic IDs", () => {
     const reg = makeReg({
-      id: "reg-new",
-      teamName: "Fresh Squad",
-      iglName: "FreshIGL",
+      id: "reg-auto",
+      teamName: "Auto Included",
+      iglName: "AutoIGL",
       whatsapp: "9876543210",
-      player2Ign: "F2",
-      player3Ign: "F3",
-      player4Ign: "F4",
     });
-
-    const res = syncVerifiedRegistrationToTeams(existing, reg, [reg], { generateId: nextId });
-    assert.equal(res.changed, true);
-    assert.equal(res.action, "replaced");
-    assert.equal(res.replacedTeamName, "Old Cloned Team");
-    assert.equal(res.teams.length, 2);
-    assert.deepEqual(res.teams[0], {
-      id: "manual-1",
-      name: "Fresh Squad",
-      captain: "FreshIGL",
-      phone: "9876543210",
-      players: ["FreshIGL", "F2", "F3", "F4"],
-      out: false,
-      group: "A",
-      registrationId: "reg-new",
-    });
-    assert.equal(res.teams[1].id, "manual-2");
+    const hydrated = hydrateTournamentTeams([], [reg]);
+    assert.equal(hydrated.length, 1);
+    assert.equal(hydrated[0].id, deterministicTeamIdForReg("reg-auto"));
+    assert.equal(hydrated[0].name, "Auto Included");
+    assert.equal(hydrated[0].registrationId, "reg-auto");
   });
 
-  it("keeps the latest registration when phone clashes regardless of verification order", () => {
+  it("resolves phone clashes on read to the latest VERIFIED registration and takes over manual slots", () => {
     const olderReg = makeReg({
       id: "reg-older",
       teamName: "Older Submission",
@@ -149,74 +154,63 @@ describe("registrationTeamSync", () => {
       id: "reg-newer",
       teamName: "Latest Submission",
       iglName: "NewIGL",
-      whatsapp: "+919876543210",
+      whatsapp: "+91 98765 43210",
       createdAt: "2026-12-01T11:00:00.000Z",
     });
+    const stored: StoredTeamEntry[] = [
+      { id: "manual-1", name: "Old Cloned Team", phone: "09876543210", out: true, group: "A" },
+      { id: "manual-2", name: "Other Squad", phone: "9111111111", players: ["X1"], out: false },
+    ];
 
-    // 1. Verify newer first -> added
-    const step1 = syncVerifiedRegistrationToTeams([], newerReg, [newerReg], {
-      generateId: nextId,
-    });
-    assert.equal(step1.action, "added");
-    assert.equal(step1.teams.length, 1);
-    assert.equal(step1.teams[0].name, "Latest Submission");
-
-    // 2. Verify older second -> newer MUST stay in team list
-    const step2 = syncVerifiedRegistrationToTeams(
-      step1.teams,
-      olderReg,
-      [newerReg, olderReg],
-      { generateId: nextId },
-    );
-    assert.equal(step2.action, "kept_newer");
-    assert.equal(step2.winningTeamName, "Latest Submission");
-    assert.equal(step2.changed, false);
-    assert.equal(step2.teams.length, 1);
-    assert.equal(step2.teams[0].registrationId, "reg-newer");
-
-    // 3. Rejecting newer falls back to older verified registration
-    const rejectedNewer = { ...newerReg, status: "REJECTED" };
-    const step3 = syncVerifiedRegistrationToTeams(
-      step2.teams,
-      rejectedNewer,
-      [olderReg],
-      { generateId: nextId },
-    );
-    assert.equal(step3.action, "fallback_to_other");
-    assert.equal(step3.winningTeamName, "Older Submission");
-    assert.equal(step3.teams.length, 1);
-    assert.equal(step3.teams[0].name, "Older Submission");
-    assert.equal(step3.teams[0].registrationId, "reg-older");
+    const hydrated = hydrateTournamentTeams(stored, [olderReg, newerReg]);
+    assert.equal(hydrated.length, 2);
+    assert.equal(hydrated[0].id, "manual-1");
+    assert.equal(hydrated[0].name, "Latest Submission");
+    assert.equal(hydrated[0].registrationId, "reg-newer");
+    assert.equal(hydrated[0].out, false);
+    assert.equal(hydrated[0].group, "A");
+    assert.equal(hydrated[1].id, "manual-2");
   });
 
-  it("replaces older verified registration when newer registration is verified afterwards", () => {
+  it("keeps the latest registration when verifying out of order and falls back on reject", () => {
     const olderReg = makeReg({
-      id: "reg-1",
-      teamName: "Attempt 1",
+      id: "reg-older",
+      teamName: "Older Submission",
       whatsapp: "9876543210",
       createdAt: "2026-12-01T10:00:00.000Z",
     });
     const newerReg = makeReg({
-      id: "reg-2",
-      teamName: "Attempt 2",
-      whatsapp: "09876543210",
+      id: "reg-newer",
+      teamName: "Latest Submission",
+      whatsapp: "+919876543210",
       createdAt: "2026-12-01T11:00:00.000Z",
     });
 
-    const step1 = syncVerifiedRegistrationToTeams([], olderReg, [olderReg], {
-      generateId: nextId,
-    });
-    const step2 = syncVerifiedRegistrationToTeams(
-      step1.teams,
+    // 1. Verify newer first
+    const step1 = applyRegistrationStatusChangeToStoredTeams([], newerReg, [newerReg]);
+    assert.equal(step1.action, "added");
+    assert.deepEqual(step1.teams, [{ id: "reg_reg-newer", registrationId: "reg-newer" }]);
+
+    // 2. Verify older second -> newer stays
+    const step2 = applyRegistrationStatusChangeToStoredTeams(step1.teams, olderReg, [
       newerReg,
-      [olderReg, newerReg],
-      { generateId: nextId },
-    );
-    assert.equal(step2.action, "replaced");
-    assert.equal(step2.replacedTeamName, "Attempt 1");
+      olderReg,
+    ]);
+    assert.equal(step2.action, "kept_newer");
+    assert.equal(step2.winningTeamName, "Latest Submission");
     assert.equal(step2.teams.length, 1);
-    assert.equal(step2.teams[0].name, "Attempt 2");
-    assert.equal(step2.teams[0].registrationId, "reg-2");
+    assert.equal(step2.teams[0].registrationId, "reg-newer");
+
+    // 3. Reject newer -> falls back to older verified registration
+    const rejectedNewer = { ...newerReg, status: "REJECTED" };
+    const step3 = applyRegistrationStatusChangeToStoredTeams(step2.teams, rejectedNewer, [
+      olderReg,
+      rejectedNewer,
+    ]);
+    assert.equal(step3.action, "fallback_to_other");
+    assert.equal(step3.winningTeamName, "Older Submission");
+    assert.equal(step3.teams.length, 1);
+    assert.equal(step3.teams[0].registrationId, "reg-older");
   });
 
   it("does not clash when whatsapp numbers are empty or invalid", () => {
@@ -228,67 +222,79 @@ describe("registrationTeamSync", () => {
       createdAt: "2026-12-01T11:00:00.000Z",
     });
 
-    const step1 = syncVerifiedRegistrationToTeams([], regA, [regA], { generateId: nextId });
-    const step2 = syncVerifiedRegistrationToTeams(step1.teams, regB, [regA, regB], {
-      generateId: nextId,
-    });
-    assert.equal(step2.teams.length, 2);
+    const hydrated = hydrateTournamentTeams([], [regA, regB]);
+    assert.equal(hydrated.length, 2);
   });
 
-  it("removes only registration-owned team when moved to pending or rejected", () => {
-    const manualTeam: Team = { id: "m1", name: "Manual", phone: "9000000001", out: false };
+  it("removes only registration-owned link when moved to pending or rejected", () => {
+    const manual: StoredTeamEntry = {
+      id: "m1",
+      name: "Manual",
+      phone: "9000000001",
+      out: false,
+    };
     const reg = makeReg({ id: "reg-1", teamName: "Reg Team", whatsapp: "9876543210" });
 
-    const verified = syncVerifiedRegistrationToTeams([manualTeam], reg, [reg], {
-      generateId: nextId,
-    });
+    const verified = applyRegistrationStatusChangeToStoredTeams([manual], reg, [reg]);
     assert.equal(verified.teams.length, 2);
 
-    const movedToPending = syncVerifiedRegistrationToTeams(
+    const pendingReg = { ...reg, status: "PENDING" };
+    const moved = applyRegistrationStatusChangeToStoredTeams(
       verified.teams,
-      { ...reg, status: "PENDING" },
-      [],
-      { generateId: nextId },
+      pendingReg,
+      [pendingReg],
     );
-    assert.equal(movedToPending.action, "removed");
-    assert.equal(movedToPending.teams.length, 1);
-    assert.equal(movedToPending.teams[0].id, "m1");
+    assert.equal(moved.action, "removed");
+    assert.equal(moved.teams.length, 1);
+    assert.equal(moved.teams[0].id, "m1");
   });
 
-  it("bulk-syncs verified registrations picking latest per phone", () => {
-    seq = 0;
-    const oldClash = makeReg({
-      id: "r1",
-      teamName: "Old Clash",
-      whatsapp: "9876543210",
-      createdAt: "2026-12-01T09:00:00.000Z",
-    });
-    const newClash = makeReg({
-      id: "r2",
-      teamName: "New Clash",
-      whatsapp: "+919876543210",
-      createdAt: "2026-12-01T10:00:00.000Z",
-    });
-    const uniqueTeam = makeReg({
-      id: "r3",
-      teamName: "Unique Team",
-      whatsapp: "9999988888",
-      createdAt: "2026-12-01T11:00:00.000Z",
-    });
+  it("maps edited team players back to registration while preserving player IDs", () => {
+    const reg: SyncRegistrationWithIds = {
+      ...makeReg({
+        id: "reg-edit",
+        teamName: "Team Alpha",
+        whatsapp: "+91 98765 43210",
+        iglName: "Alpha",
+        player2Ign: "Bravo",
+        player3Ign: "Charlie",
+        player4Ign: "Delta",
+        extraPlayers: [{ ign: "SubOne", id: "5555" }],
+      }),
+      iglId: "5111",
+      player2Id: "5222",
+      player3Id: "5333",
+      player4Id: "5444",
+    };
 
-    const existing: Team[] = [
-      { id: "manual-clash", name: "Pre-existing", phone: "9876543210", out: true },
-    ];
-    const res = syncAllVerifiedRegistrationsToTeams(
-      existing,
-      [newClash, oldClash, uniqueTeam],
-      nextId,
-    );
+    const renamedTeam: Team = {
+      id: "t1",
+      name: "Team Alpha",
+      phone: "9876543210",
+      players: ["Alpha", "BravoRenamed", "Charlie", "Delta", "SubOne"],
+      registrationId: "reg-edit",
+    };
+    const renamedUpdate = buildRegistrationUpdateFromTeam(renamedTeam, reg);
+    assert.ok(renamedUpdate);
+    assert.equal(renamedUpdate.player2Ign, "BravoRenamed");
+    assert.equal(renamedUpdate.player2Id, "5222");
+    assert.equal(renamedUpdate.whatsapp, "+91 98765 43210");
 
-    assert.equal(res.changed, true);
-    assert.equal(res.teams.length, 2);
-    assert.equal(res.teams[0].name, "New Clash");
-    assert.equal(res.teams[0].out, false);
-    assert.equal(res.teams[1].name, "Unique Team");
+    const removedPlayerTeam: Team = {
+      id: "t1",
+      name: "Team Alpha",
+      phone: "9876543210",
+      players: ["Alpha", "Charlie", "Delta"],
+      registrationId: "reg-edit",
+    };
+    const shiftedUpdate = buildRegistrationUpdateFromTeam(removedPlayerTeam, reg);
+    assert.ok(shiftedUpdate);
+    assert.equal(shiftedUpdate.player2Ign, "Charlie");
+    assert.equal(shiftedUpdate.player2Id, "5333");
+    assert.equal(shiftedUpdate.player3Ign, "Delta");
+    assert.equal(shiftedUpdate.player3Id, "5444");
+    assert.equal(shiftedUpdate.player4Ign, null);
+    assert.equal(shiftedUpdate.player4Id, null);
+    assert.deepEqual(shiftedUpdate.extraPlayers, []);
   });
 });

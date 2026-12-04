@@ -5,6 +5,7 @@ import { Tournament } from "@/lib/types";
 import { syncPastTeamsFromTournaments } from "@/lib/storage";
 import type { PastTeam } from "@/lib/storage";
 import { authFetch } from "@/lib/authFetch";
+import { hasTeamSyncFieldsChanged } from "@/lib/registrationTeamSync";
 
 const CACHE_KEY = "bgmi-tournaments-cache";
 
@@ -32,6 +33,8 @@ interface SyncResult {
   pageLoaded: boolean;
   save: (t: Tournament) => void;
   applyServerTournament: (t: Tournament) => void;
+  flushSync: () => Promise<void>;
+  getLatestTournament: (id: string) => Tournament | undefined;
 }
 
 export function useCloudSync(): SyncResult {
@@ -41,6 +44,9 @@ export function useCloudSync(): SyncResult {
   const [pageLoaded, setPageLoaded] = useState(false);
   const pushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pushInProgress = useRef(false);
+  const pushPromiseRef = useRef<Promise<void> | null>(null);
+  const dirtyRef = useRef(false);
+  const lastRefreshAtRef = useRef(0);
 
   // ── Ref that always mirrors the tournaments state ──
   // React 18 automatic batching can prevent functional-update state reads
@@ -51,8 +57,13 @@ export function useCloudSync(): SyncResult {
   // Wrapped setTournaments that keeps the ref in sync
   const setTournaments: React.Dispatch<React.SetStateAction<Tournament[]>> = useCallback(
     (action: React.SetStateAction<Tournament[]>) => {
+      if (typeof action !== 'function') {
+        tournamentsRef.current = action;
+        _setTournaments(action);
+        return;
+      }
       _setTournaments(prev => {
-        const next = typeof action === 'function' ? action(prev) : action;
+        const next = action(prev);
         tournamentsRef.current = next;
         return next;
       });
@@ -65,36 +76,70 @@ export function useCloudSync(): SyncResult {
   // Called on a debounce after every save().
   const pushToServer = useCallback(async () => {
     if (!navigator.onLine) return;
-    if (pushInProgress.current) return;
-    pushInProgress.current = true;
-    try {
-      // Read latest in-memory state from the ref (always up-to-date)
-      const latest = tournamentsRef.current;
-
-      const owned = latest.filter(t => !t.sharedFrom);
-      const sharedCodes = latest
-        .filter(t => t.sharedFrom)
-        .map(t => t.sharedFrom!)
-        .filter((v, i, a) => a.indexOf(v) === i);
-
-      if (owned.length > 0 || sharedCodes.length > 0) {
-        const res = await authFetch("/api/tournaments", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ tournaments: owned, sharedCodes }),
-        });
-        if (!res.ok && res.status !== 401) throw new Error("Push failed");
-      }
-
-      // After successful push, update cache
-      writeCache(latest);
-    } catch {
-      // Retry in 5s on failure
-      if (pushTimer.current) clearTimeout(pushTimer.current);
-      pushTimer.current = setTimeout(() => pushToServer(), 5000);
-    } finally {
-      pushInProgress.current = false;
+    if (pushInProgress.current) {
+      await pushPromiseRef.current;
+      return;
     }
+    pushInProgress.current = true;
+    dirtyRef.current = false;
+    const run = (async () => {
+      try {
+        // Read latest in-memory state from the ref (always up-to-date)
+        const latest = tournamentsRef.current;
+        const sentEditedAtByTeamId = new Map<string, string>();
+        for (const tour of latest) {
+          for (const tm of tour.teams ?? []) {
+            if (tm.editedAt) sentEditedAtByTeamId.set(tm.id, tm.editedAt);
+          }
+        }
+
+        const owned = latest.filter(t => !t.sharedFrom);
+        const sharedCodes = latest
+          .filter(t => t.sharedFrom)
+          .map(t => t.sharedFrom!)
+          .filter((v, i, a) => a.indexOf(v) === i);
+
+        if (owned.length > 0 || sharedCodes.length > 0) {
+          const res = await authFetch("/api/tournaments", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tournaments: owned, sharedCodes }),
+          });
+          if (!res.ok && res.status !== 401) throw new Error("Push failed");
+        }
+
+        // Clear transient editedAt stamps that were acknowledged by this push
+        if (sentEditedAtByTeamId.size > 0) {
+          const cleaned = tournamentsRef.current.map(tour => ({
+            ...tour,
+            teams: (tour.teams ?? []).map(tm => {
+              if (!tm.editedAt || sentEditedAtByTeamId.get(tm.id) !== tm.editedAt) return tm;
+              const { editedAt: _cleared, ...rest } = tm;
+              return rest;
+            }),
+          }));
+          tournamentsRef.current = cleaned;
+          _setTournaments(cleaned);
+          writeCache(cleaned);
+          setTournament(prev => {
+            if (!prev) return prev;
+            return cleaned.find(x => x.id === prev.id) ?? prev;
+          });
+        } else {
+          writeCache(latest);
+        }
+      } catch {
+        dirtyRef.current = true;
+        // Retry in 5s on failure
+        if (pushTimer.current) clearTimeout(pushTimer.current);
+        pushTimer.current = setTimeout(() => pushToServer(), 5000);
+      } finally {
+        pushInProgress.current = false;
+        pushPromiseRef.current = null;
+      }
+    })();
+    pushPromiseRef.current = run;
+    await run;
   }, []);
 
   // Debounced push — called after every save()
@@ -106,19 +151,51 @@ export function useCloudSync(): SyncResult {
   // ── Save ──
   // Updates in-memory state + local cache immediately, then pushes to cloud via debounce.
   const save = useCallback((t: Tournament) => {
-    const updated = { ...t, updatedAt: new Date().toISOString() };
-    setTournament(updated);
-    setTournaments(prev => {
-      const idx = prev.findIndex(x => x.id === updated.id);
-      const next = idx >= 0
-        ? prev.map(x => x.id === updated.id ? updated : x)
-        : [...prev, updated];
-      // Persist to local cache immediately so data survives refresh
-      writeCache(next);
-      return next;
+    const nowIso = new Date().toISOString();
+    const prev = tournamentsRef.current;
+    const prevTour = prev.find(x => x.id === t.id);
+    const prevTeamsById = new Map((prevTour?.teams ?? []).map(tm => [tm.id, tm]));
+
+    const stampedTeams = (t.teams ?? []).map(tm => {
+      const prevTeam = prevTeamsById.get(tm.id);
+      if (prevTeam && hasTeamSyncFieldsChanged(prevTeam, tm)) {
+        return { ...tm, editedAt: nowIso };
+      }
+      if (!prevTeam && tm.registrationId) {
+        return { ...tm, editedAt: nowIso };
+      }
+      return tm;
     });
+
+    const updated = { ...t, teams: stampedTeams, updatedAt: nowIso };
+    const idx = prev.findIndex(x => x.id === updated.id);
+    const next = idx >= 0
+      ? prev.map(x => x.id === updated.id ? updated : x)
+      : [...prev, updated];
+    dirtyRef.current = true;
+    tournamentsRef.current = next;
+    writeCache(next);
+    setTournament(updated);
+    _setTournaments(next);
     scheduleSyncDebounce();
-  }, [scheduleSyncDebounce, setTournaments]);
+  }, [scheduleSyncDebounce]);
+
+  const flushSync = useCallback(async () => {
+    if (pushTimer.current) {
+      clearTimeout(pushTimer.current);
+      pushTimer.current = null;
+    }
+    if (pushPromiseRef.current) {
+      await pushPromiseRef.current;
+    }
+    if (dirtyRef.current) {
+      await pushToServer();
+    }
+  }, [pushToServer]);
+
+  const getLatestTournament = useCallback((id: string) => {
+    return tournamentsRef.current.find(t => t.id === id);
+  }, []);
 
   // ── Apply Server Update ──
   // Updates local state, cache, and pastTeams from an authoritative server response
@@ -183,6 +260,66 @@ export function useCloudSync(): SyncResult {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ── Refresh from server when tab regains focus (if no unsaved local changes) ──
+  useEffect(() => {
+    const refreshIfClean = async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (!navigator.onLine || dirtyRef.current || pushInProgress.current || pushTimer.current) return;
+      const now = Date.now();
+      if (now - lastRefreshAtRef.current < 3000) return;
+      lastRefreshAtRef.current = now;
+
+      try {
+        const res = await authFetch("/api/tournaments");
+        if (!res.ok) return;
+        const json = await res.json();
+        if (!Array.isArray(json?.tournaments)) return;
+        if (dirtyRef.current || pushInProgress.current || pushTimer.current) return;
+
+        const remoteList = json.tournaments as Tournament[];
+        const remoteById = new Map(remoteList.map(r => [r.id, r]));
+        const local = tournamentsRef.current;
+        let anyNewer = false;
+
+        const next = local.map(loc => {
+          if (loc.sharedFrom) return loc;
+          const rem = remoteById.get(loc.id);
+          if (!rem) return loc;
+          const remTs = rem.updatedAt ? Date.parse(rem.updatedAt) : 0;
+          const locTs = loc.updatedAt ? Date.parse(loc.updatedAt) : 0;
+          if (remTs > locTs) {
+            anyNewer = true;
+            return rem;
+          }
+          return loc;
+        });
+
+        if (anyNewer) {
+          tournamentsRef.current = next;
+          _setTournaments(next);
+          writeCache(next);
+          setPastTeams(syncPastTeamsFromTournaments(next));
+          setTournament(prev => {
+            if (!prev) return prev;
+            const updated = next.find(t => t.id === prev.id);
+            return updated ?? prev;
+          });
+        }
+      } catch { /* silent */ }
+    };
+
+    const onFocus = () => { void refreshIfClean(); };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refreshIfClean();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
   // ── Push pending data on page close (safety net) ──
   useEffect(() => {
     const onBeforeUnload = () => {
@@ -211,5 +348,7 @@ export function useCloudSync(): SyncResult {
     pageLoaded,
     save,
     applyServerTournament,
+    flushSync,
+    getLatestTournament,
   };
 }

@@ -11,6 +11,7 @@ export interface Team {
   logo?: string;   // Base64 data URL or image URL for team logo
   tags?: string[]; // Searchable aliases
   registrationId?: string; // Linked TournamentRegistration.id when accepted from reg page
+  editedAt?: string; // Transient timestamp marking a local team edit prior to server sync
 }
 
 export interface PlayerKills {

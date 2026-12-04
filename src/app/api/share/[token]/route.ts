@@ -1,6 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
 import { Tournament, Team } from "@/lib/types";
+import {
+  applyTeamEditsToRegistrationsAndDehydrate,
+  hydrateSingleSavedTournament,
+} from "@/lib/registrationTeamSync.server";
 
 // GET /api/share/[token] — public read, no auth required
 export async function GET(_req: Request, { params }: { params: Promise<{ token: string }> }) {
@@ -11,7 +15,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
     : await prisma.savedTournament.findUnique({ where: { shareToken: token } });
 
   if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  return NextResponse.json({ tournament: row.data as unknown as Tournament, updatedAt: row.updatedAt });
+  const tournament = await hydrateSingleSavedTournament(row);
+  return NextResponse.json({ tournament, updatedAt: row.updatedAt });
 }
 
 // PUT /api/share/[token] — collaborative write, no auth (token = access key)
@@ -27,7 +32,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ token: s
   if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   // Check if owner disabled editing
-  const stored = row.data as unknown as Tournament;
+  const stored = await hydrateSingleSavedTournament(row);
   if (stored.shareEditable === false) {
     return NextResponse.json({ error: "Editing disabled by owner" }, { status: 403 });
   }
@@ -44,7 +49,15 @@ export async function PUT(req: Request, { params }: { params: Promise<{ token: s
     mergedTeams.push(incomingTeamMap.get(id) ?? storedTeamMap.get(id)!);
   });
 
-  const mergedData: Tournament = { ...incoming, teams: mergedTeams };
+  const { storedTeams } = await applyTeamEditsToRegistrationsAndDehydrate({
+    savedTournamentId: row.id,
+    mergedTeams,
+    incomingTeams: incoming.teams ?? [],
+    storedHydratedTeams: stored.teams ?? [],
+    incomingUpdatedAt: incoming.updatedAt,
+  });
+
+  const mergedData = { ...incoming, teams: storedTeams };
 
   const updated = await prisma.savedTournament.update({
     where: { id: row.id },

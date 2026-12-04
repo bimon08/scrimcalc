@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import {
   X, Check, XCircle, Clock, MessageCircle, Copy, ChevronDown, ChevronUp,
   Image as ImageIcon, Undo2, Link2, ExternalLink, Settings, ClipboardList,
-  Send, Eye, EyeOff, AlertTriangle, RefreshCw,
+  Send, Eye, EyeOff, AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/authFetch";
@@ -79,6 +79,7 @@ interface Props {
   tournamentId: string;
   tournamentName: string;
   onTournamentUpdated?: (tournament: Tournament) => void;
+  onBeforeFetchRegs?: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -129,7 +130,7 @@ function toSyncRecord(reg: Registration): SyncRegistrationRecord {
   };
 }
 
-export default function RegistrationManager({ tournamentId, tournamentName, onTournamentUpdated, onClose }: Props) {
+export default function RegistrationManager({ tournamentId, tournamentName, onTournamentUpdated, onBeforeFetchRegs, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("submissions");
 
   // ── Submissions state ──
@@ -140,7 +141,6 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
   const [statusFilter, setStatusFilter] = useState<"PENDING" | "VERIFIED" | "REJECTED">("PENDING");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [updating, setUpdating] = useState<Set<string>>(new Set());
-  const [syncingAll, setSyncingAll] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const statusQueueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -172,12 +172,15 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
 
   const fetchRegs = async () => {
     try {
+      await onBeforeFetchRegs?.();
       const res = await authFetch(`/api/tournament-registrations?tournamentId=${tournamentId}`);
       if (!res.ok) return;
       const data = await res.json();
       setRegs(data.registrations ?? []);
       setCounts(data.counts ?? { total: 0, pending: 0, verified: 0, rejected: 0 });
-      if (Array.isArray(data.tournamentTeams)) {
+      if (data.tournament) {
+        applyTournamentFromResponse(data.tournament);
+      } else if (Array.isArray(data.tournamentTeams)) {
         setTournamentTeams(data.tournamentTeams);
       }
     } catch { /* silent */ }
@@ -264,36 +267,6 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
       });
   };
 
-  const syncAllVerified = async () => {
-    setSyncingAll(true);
-    try {
-      const res = await authFetch("/api/tournament-registrations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tournamentId }),
-      });
-      if (!res.ok) {
-        toast.error("Failed to sync team list");
-        return;
-      }
-      const data = (await res.json()) as {
-        tournament?: Tournament | null;
-        teamSync?: Omit<TeamSyncOutcome, "teams"> | null;
-      };
-      applyTournamentFromResponse(data.tournament);
-      if (data.teamSync?.changed) {
-        toast.success("Verified teams synced to tournament ✅");
-      } else {
-        toast.success("Team list already up to date");
-      }
-      await fetchRegs();
-    } catch {
-      toast.error("Failed to sync");
-    } finally {
-      setSyncingAll(false);
-    }
-  };
-
   const savePage = async () => {
     if (!page) return;
     setSaving(true);
@@ -358,7 +331,6 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
     latestActiveByPhone,
     teamByRegId,
     teamByPhone,
-    unsyncedVerifiedCount,
   } = useMemo(() => {
     const syncRecords = regs.map(toSyncRecord);
     const verifiedMap = pickLatestVerifiedByPhone(syncRecords);
@@ -380,22 +352,11 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
       if (pk && !byPhone.has(pk)) byPhone.set(pk, tm);
     }
 
-    let unsynced = 0;
-    for (const r of regs) {
-      if (r.status !== "VERIFIED") continue;
-      const pk = normalizePhoneKey(r.whatsapp);
-      const winner = pk ? verifiedMap.get(pk) : undefined;
-      if (winner && winner.id !== r.id) continue;
-      const linked = byRegId.get(r.id);
-      if (!linked) unsynced++;
-    }
-
     return {
       latestVerifiedByPhone: verifiedMap,
       latestActiveByPhone: activeMap,
       teamByRegId: byRegId,
       teamByPhone: byPhone,
-      unsyncedVerifiedCount: unsynced,
     };
   }, [regs, tournamentTeams]);
 
@@ -476,26 +437,6 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
               })}
             </div>
 
-            {statusFilter === "VERIFIED" && unsyncedVerifiedCount > 0 && (
-              <div
-                className="mb-3 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3"
-                style={{ background: "rgba(16,185,129,0.08)", border: "1px solid rgba(16,185,129,0.25)" }}
-              >
-                <p className="text-xs font-medium" style={{ color: "#6ee7b7" }}>
-                  {unsyncedVerifiedCount} verified team{unsyncedVerifiedCount === 1 ? "" : "s"} not in tournament list
-                </p>
-                <button
-                  onClick={syncAllVerified}
-                  disabled={syncingAll}
-                  className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all active:scale-95 disabled:opacity-50"
-                  style={{ background: "rgba(16,185,129,0.2)", border: "1px solid rgba(16,185,129,0.4)", color: "#6ee7b7" }}
-                >
-                  <RefreshCw className={`h-3 w-3 ${syncingAll ? "animate-spin" : ""}`} />
-                  {syncingAll ? "Syncing..." : "Add to Team List"}
-                </button>
-              </div>
-            )}
-
             {loadingRegs ? (
               <div className="space-y-3 pt-2">{[1,2,3].map(i => <div key={i} className="rounded-2xl p-4" style={{ background: "#150e25", border: "1px solid rgba(124,58,237,0.12)" }}><div className="h-4 rounded skeleton-pulse mb-2" style={{ width: `${50+i*15}%` }} /><div className="h-3 rounded skeleton-pulse" style={{ width: "40%" }} /></div>)}</div>
             ) : filtered.length === 0 ? (
@@ -550,9 +491,6 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                           )}
                           {supersededBy && (
                             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "rgba(251,191,36,0.12)", color: "#fbbf24" }}>Replaced</span>
-                          )}
-                          {reg.status === "VERIFIED" && !supersededBy && !linkedTeam && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded" style={{ background: "rgba(196,181,253,0.08)", color: "rgba(196,181,253,0.6)" }}>Not in list</span>
                           )}
                           {(clashTeamName || newerActiveReg) && (
                             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5" style={{ background: "rgba(251,191,36,0.14)", color: "#fbbf24" }}>

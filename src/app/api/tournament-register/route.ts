@@ -9,7 +9,6 @@ import {
   SavedRegistrationSummary,
   validateRegistrationFields,
 } from "@/lib/registrationValidation";
-import { syncSavedTournamentWithRegistrations } from "@/lib/registrationTeamSync.server";
 
 type RegistrationRecord = {
   id: string;
@@ -224,8 +223,6 @@ export async function PATCH(req: NextRequest) {
             id: true,
             isActive: true,
             fieldConfig: true,
-            userId: true,
-            savedTournamentId: true,
           },
         },
       },
@@ -301,24 +298,6 @@ export async function PATCH(req: NextRequest) {
           : {}),
       },
     });
-
-    if (
-      updated.status === "VERIFIED" &&
-      existing.tournament.savedTournamentId &&
-      existing.tournament.userId
-    ) {
-      try {
-        await syncSavedTournamentWithRegistrations({
-          tournamentPageId: existing.tournament.id,
-          savedTournamentId: existing.tournament.savedTournamentId,
-          ownerUserId: existing.tournament.userId,
-          targetReg: updated,
-          previousPhone: existing.whatsapp,
-        });
-      } catch (syncErr) {
-        console.error("Verified roster sync error:", syncErr);
-      }
-    }
 
     return Response.json({
       registration: serializeRegistration(updated, existing.tournament.isActive),

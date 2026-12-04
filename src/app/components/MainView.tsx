@@ -58,13 +58,14 @@ interface Props {
   onImportOpen: () => void;
   save: (t: Tournament) => void;
   onTournamentUpdated?: (t: Tournament) => void;
+  onBeforeOpenRegistration?: () => Promise<void>;
   sub?: SubscriptionInfo;
 }
 
 export default function MainView({
   appName, tournaments, tournament, setTournament, pageLoaded,
   isCollab, onOpenAction, onShare, onDelete, onCollabDelete,
-  onCreateOpen, onImportOpen, save, onTournamentUpdated, sub,
+  onCreateOpen, onImportOpen, save, onTournamentUpdated, onBeforeOpenRegistration, sub,
 }: Props) {
   const [expandedCards, setExpandedCards] = useState<Set<string>>(new Set());
   const [showMore, setShowMore] = useState(false);
@@ -314,6 +315,7 @@ export default function MainView({
           tournamentId={showRegsFor.id}
           tournamentName={showRegsFor.name}
           onTournamentUpdated={onTournamentUpdated}
+          onBeforeFetchRegs={onBeforeOpenRegistration}
           onClose={() => setShowRegsFor(null)}
         />
       )}

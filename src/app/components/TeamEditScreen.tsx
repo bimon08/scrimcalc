@@ -1,5 +1,5 @@
 "use client";
-import React, { useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { ChevronDown, Save, Trash2, Pencil, Phone, Tag, TrendingUp, X, BarChart2, Trophy, Hash, ListOrdered, UserPlus, Plus, Minus, ImageIcon, Camera } from "lucide-react";
 import { Team, Tournament } from "@/lib/types";
 
@@ -27,6 +27,28 @@ export default function TeamEditScreen({
 }: Props) {
   const liveTeam = tournament.teams.find((t) => t.id === team.id) || team;
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const activePlayerInputRef = useRef<HTMLInputElement>(null);
+  const playerCommittedRef = useRef(false);
+
+  useEffect(() => {
+    playerCommittedRef.current = false;
+  }, [editingPlayerIdx]);
+
+  const commitActivePlayerEdit = () => {
+    if (playerCommittedRef.current || editingPlayerIdx === null || !activePlayerInputRef.current) return;
+    playerCommittedRef.current = true;
+    const pi = editingPlayerIdx;
+    const val = activePlayerInputRef.current.value.trim();
+    const newPlayers = [...(liveTeam.players ?? [])];
+    if (val) newPlayers[pi] = val;
+    else newPlayers.splice(pi, 1);
+    const updated = {
+      ...tournament,
+      teams: tournament.teams.map((t) => (t.id === liveTeam.id ? { ...t, players: newPlayers } : t)),
+    };
+    save(updated);
+    setEditingPlayerIdx(null);
+  };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -86,12 +108,12 @@ export default function TeamEditScreen({
 
       {/* Top bar */}
       <div className="flex items-center justify-between px-5 pt-12 pb-4 shrink-0">
-        <button onClick={onClose} className="p-2 rounded-xl press-scale" style={{ background:"rgba(255,255,255,0.06)" }}>
+        <button onClick={() => { commitActivePlayerEdit(); onClose(); }} className="p-2 rounded-xl press-scale" style={{ background:"rgba(255,255,255,0.06)" }}>
           <ChevronDown className="h-5 w-5 text-white rotate-90" />
         </button>
         <p className="text-base font-bold text-white truncate mx-3 flex-1 text-center min-w-0">{liveTeam.name}</p>
         <div className="flex items-center gap-2 shrink-0">
-          <button onClick={onSave} className="flex items-center gap-2 px-5 py-2 rounded-full font-semibold text-sm press-scale" style={{ background:"rgba(139,92,246,0.25)", border:"1px solid rgba(139,92,246,0.4)", color:"#c4b5fd" }}>
+          <button onClick={() => { commitActivePlayerEdit(); onSave(); }} className="flex items-center gap-2 px-5 py-2 rounded-full font-semibold text-sm press-scale" style={{ background:"rgba(139,92,246,0.25)", border:"1px solid rgba(139,92,246,0.4)", color:"#c4b5fd" }}>
             <Save className="h-4 w-4" /> Save
           </button>
           <button onClick={() => { save({ ...tournament, teams: tournament.teams.filter((t) => t.id !== liveTeam.id) }); onClose(); }} className="p-2 rounded-xl press-scale" style={{ background:"rgba(239,68,68,0.1)", color:"rgba(239,68,68,0.7)" }}>
@@ -212,16 +234,10 @@ export default function TeamEditScreen({
               <div className="flex-1 min-w-0">
                 {editingPlayerIdx === pi ? (
                   <input
+                    ref={activePlayerInputRef}
                     autoFocus
                     defaultValue={player}
-                    onBlur={(e) => {
-                      const val = e.target.value.trim();
-                      const newPlayers = [...(liveTeam.players ?? [])];
-                      if (val) newPlayers[pi] = val; else newPlayers.splice(pi, 1);
-                      const updated = { ...tournament, teams: tournament.teams.map((t) => t.id === liveTeam.id ? { ...t, players: newPlayers } : t) };
-                      save(updated);
-                      setEditingPlayerIdx(null);
-                    }}
+                    onBlur={() => commitActivePlayerEdit()}
                     onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
                     className="w-full bg-transparent text-sm text-white focus:outline-none border-b border-violet-500/40"
                   />

@@ -1,5 +1,5 @@
 import { Team } from "./types";
-import { formatStoredPhone, normalizePhoneKey } from "./phone";
+import { formatStoredPhone, isSamePhone, normalizePhoneKey } from "./phone";
 import { sanitizeExtraPlayers } from "./registrationValidation";
 
 export interface SyncRegistrationRecord {
@@ -17,6 +17,33 @@ export interface SyncRegistrationRecord {
   updatedAt: Date | string;
 }
 
+export interface SyncRegistrationWithIds extends SyncRegistrationRecord {
+  iglId: string | null;
+  player2Id: string | null;
+  player3Id: string | null;
+  player4Id: string | null;
+}
+
+/**
+ * Shape stored inside `SavedTournament.data.teams`.
+ * Registration-linked entries omit name/captain/phone/players/logo so those fields
+ * exist in only ONE storage (`TournamentRegistration`) and are joined on read.
+ */
+export interface StoredTeamEntry {
+  id: string;
+  registrationId?: string;
+  name?: string;
+  captain?: string;
+  phone?: string;
+  notes?: string;
+  slot?: number;
+  players?: string[];
+  out?: boolean;
+  group?: string;
+  logo?: string;
+  tags?: string[];
+}
+
 export type TeamSyncAction =
   | "added"
   | "updated"
@@ -24,26 +51,27 @@ export type TeamSyncAction =
   | "kept_newer"
   | "removed"
   | "fallback_to_other"
-  | "unchanged"
-  | "bulk_synced";
+  | "unchanged";
 
 export interface TeamSyncOutcome {
-  teams: Team[];
+  teams: StoredTeamEntry[];
   changed: boolean;
   action: TeamSyncAction;
   replacedTeamName?: string;
   winningTeamName?: string;
   winningRegId?: string;
   removedTeamName?: string;
-  addedCount?: number;
-  replacedCount?: number;
-  updatedCount?: number;
 }
 
 function toMs(val: Date | string): number {
   if (val instanceof Date) return val.getTime();
   const parsed = Date.parse(val);
   return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+/** Deterministic Team.id for a verified registration that does not yet have a stored link. */
+export function deterministicTeamIdForReg(regId: string): string {
+  return `reg_${regId}`;
 }
 
 /**
@@ -90,41 +118,6 @@ export function buildPlayersFromRegistration(
   return players;
 }
 
-/** Convert a registration into a tournament `Team`, preserving slot/group metadata when updating. */
-export function buildTeamFromRegistration(
-  reg: SyncRegistrationRecord,
-  existing?: Team,
-  generateId: () => string = () => globalThis.crypto.randomUUID(),
-): Team {
-  const isSameReg = existing?.registrationId === reg.id;
-  const players = buildPlayersFromRegistration(reg);
-  const cleanPhone = formatStoredPhone(reg.whatsapp);
-  const cleanLogo =
-    typeof reg.teamLogoUrl === "string" && reg.teamLogoUrl.trim()
-      ? reg.teamLogoUrl.trim()
-      : isSameReg && existing?.logo
-        ? existing.logo
-        : undefined;
-  const captain = reg.iglName.trim() || undefined;
-
-  const team: Team = {
-    id: existing ? existing.id : generateId(),
-    name: reg.teamName.trim(),
-    out: false,
-    registrationId: reg.id,
-  };
-  if (captain) team.captain = captain;
-  if (cleanPhone) team.phone = cleanPhone;
-  else if (isSameReg && existing?.phone) team.phone = existing.phone;
-  if (players.length > 0) team.players = players;
-  if (cleanLogo) team.logo = cleanLogo;
-  if (existing?.group) team.group = existing.group;
-  if (isSameReg && existing?.slot !== undefined) team.slot = existing.slot;
-  if (isSameReg && existing?.notes) team.notes = existing.notes;
-  if (isSameReg && existing?.tags) team.tags = existing.tags;
-  return team;
-}
-
 /** Pick the single latest VERIFIED registration per normalized phone number. */
 export function pickLatestVerifiedByPhone(
   regs: readonly SyncRegistrationRecord[],
@@ -142,6 +135,171 @@ export function pickLatestVerifiedByPhone(
   return winners;
 }
 
+/** Build a full runtime `Team` by joining a `TournamentRegistration` with any stored link metadata. */
+export function buildTeamFromRegistration(
+  reg: SyncRegistrationRecord,
+  storedMeta?: Partial<StoredTeamEntry>,
+): Team {
+  const players = buildPlayersFromRegistration(reg);
+  const cleanPhone = formatStoredPhone(reg.whatsapp);
+  const cleanLogo =
+    typeof reg.teamLogoUrl === "string" && reg.teamLogoUrl.trim()
+      ? reg.teamLogoUrl.trim()
+      : undefined;
+  const captain = reg.iglName.trim() || undefined;
+  const isSameReg = storedMeta?.registrationId === reg.id;
+
+  const team: Team = {
+    id: storedMeta?.id || deterministicTeamIdForReg(reg.id),
+    name: reg.teamName.trim(),
+    out: Boolean(storedMeta?.out),
+    registrationId: reg.id,
+  };
+  if (captain) team.captain = captain;
+  if (cleanPhone) team.phone = cleanPhone;
+  if (players.length > 0) team.players = players;
+  if (cleanLogo) team.logo = cleanLogo;
+  if (storedMeta?.group) team.group = storedMeta.group;
+  if (isSameReg && storedMeta?.slot !== undefined) team.slot = storedMeta.slot;
+  if (isSameReg && storedMeta?.notes) team.notes = storedMeta.notes;
+  if (isSameReg && storedMeta?.tags?.length) team.tags = storedMeta.tags;
+  return team;
+}
+
+/**
+ * Strips duplicated registration fields (`name`, `captain`, `phone`, `players`, `logo`,
+ * `editedAt`) from registration-linked teams so only `TournamentRegistration` stores them.
+ * Manual teams (without `registrationId`) retain their full fields in `SavedTournament.data`.
+ */
+export function dehydrateTeamForStorage(team: Team | StoredTeamEntry): StoredTeamEntry {
+  if (team.registrationId) {
+    const slim: StoredTeamEntry = {
+      id: team.id,
+      registrationId: team.registrationId,
+    };
+    if (team.out) slim.out = true;
+    if (team.group) slim.group = team.group;
+    if (team.slot !== undefined) slim.slot = team.slot;
+    if (team.notes) slim.notes = team.notes;
+    if (team.tags?.length) slim.tags = team.tags;
+    return slim;
+  }
+
+  const manual: StoredTeamEntry = {
+    id: team.id,
+    name: team.name ?? "",
+  };
+  if (team.captain) manual.captain = team.captain;
+  if (team.phone) manual.phone = team.phone;
+  if (team.notes) manual.notes = team.notes;
+  if (team.slot !== undefined) manual.slot = team.slot;
+  if (team.players?.length) manual.players = team.players;
+  if (team.out) manual.out = true;
+  if (team.group) manual.group = team.group;
+  if (team.logo) manual.logo = team.logo;
+  if (team.tags?.length) manual.tags = team.tags;
+  return manual;
+}
+
+export function dehydrateTeamsForStorage(
+  teams: readonly (Team | StoredTeamEntry)[],
+): StoredTeamEntry[] {
+  return teams.map(dehydrateTeamForStorage);
+}
+
+/**
+ * Single-storage read-join: hydrates `SavedTournament.data.teams` using `VERIFIED`
+ * registrations from `TournamentRegistration`.
+ * - Registered teams always reflect live `TournamentRegistration` data.
+ * - Phone clashes automatically resolve to the latest `VERIFIED` registration.
+ * - Any `VERIFIED` registration without a stored link yet is appended deterministically.
+ */
+export function hydrateTournamentTeams(
+  storedTeams: readonly StoredTeamEntry[],
+  allRegsForPage: readonly SyncRegistrationRecord[],
+): Team[] {
+  const verifiedRegs = allRegsForPage.filter((r) => r.status === "VERIFIED");
+  const winnerByPhone = pickLatestVerifiedByPhone(verifiedRegs);
+  const regById = new Map<string, SyncRegistrationRecord>(
+    allRegsForPage.map((r) => [r.id, r]),
+  );
+  const verifiedById = new Map<string, SyncRegistrationRecord>(
+    verifiedRegs.map((r) => [r.id, r]),
+  );
+
+  const placedWinnerIds = new Set<string>();
+  const result: Team[] = [];
+
+  for (const entry of storedTeams) {
+    if (entry.registrationId) {
+      const verifiedReg = verifiedById.get(entry.registrationId);
+      let resolvedReg: SyncRegistrationRecord | undefined;
+
+      if (verifiedReg) {
+        const pk = normalizePhoneKey(verifiedReg.whatsapp);
+        resolvedReg = pk ? winnerByPhone.get(pk) ?? verifiedReg : verifiedReg;
+      } else {
+        // Registration was un-verified/rejected; fall back if another verified reg shares its phone
+        const origReg = regById.get(entry.registrationId);
+        const pk = normalizePhoneKey(origReg?.whatsapp);
+        resolvedReg = pk ? winnerByPhone.get(pk) : undefined;
+      }
+
+      if (!resolvedReg) continue;
+      if (placedWinnerIds.has(resolvedReg.id)) continue;
+
+      const isTakeover = resolvedReg.id !== entry.registrationId;
+      result.push(
+        buildTeamFromRegistration(resolvedReg, {
+          ...entry,
+          out: isTakeover ? false : entry.out,
+        }),
+      );
+      placedWinnerIds.add(resolvedReg.id);
+      continue;
+    }
+
+    // Manual / legacy team without registrationId
+    const pk = normalizePhoneKey(entry.phone);
+    const clashingWinner = pk ? winnerByPhone.get(pk) : undefined;
+    if (clashingWinner) {
+      if (placedWinnerIds.has(clashingWinner.id)) continue;
+      // Verified registration takes over manual/cloned slot with out:false
+      result.push(
+        buildTeamFromRegistration(clashingWinner, {
+          ...entry,
+          out: false,
+        }),
+      );
+      placedWinnerIds.add(clashingWinner.id);
+      continue;
+    }
+
+    if (entry.name?.trim()) {
+      result.push({
+        ...(entry as Team),
+        name: entry.name,
+      });
+    }
+  }
+
+  // Append any remaining winning VERIFIED registrations not yet represented in storedTeams
+  const remainingWinners = verifiedRegs
+    .filter((r) => {
+      if (placedWinnerIds.has(r.id)) return false;
+      const pk = normalizePhoneKey(r.whatsapp);
+      return !pk || winnerByPhone.get(pk)?.id === r.id;
+    })
+    .sort((a, b) => compareRegistrationsByRecency(a, b));
+
+  for (const winner of remainingWinners) {
+    result.push(buildTeamFromRegistration(winner));
+    placedWinnerIds.add(winner.id);
+  }
+
+  return result;
+}
+
 function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean {
   const arrA = a ?? [];
   const arrB = b ?? [];
@@ -152,248 +310,299 @@ function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean 
   return true;
 }
 
-function isSameTeam(a: Team, b: Team): boolean {
+/** True when any registration-relevant field on a Team changed between two snapshots. */
+export function hasTeamSyncFieldsChanged(prev: Team, next: Team): boolean {
   return (
-    a.id === b.id &&
-    a.name === b.name &&
-    (a.captain ?? undefined) === (b.captain ?? undefined) &&
-    (a.phone ?? undefined) === (b.phone ?? undefined) &&
-    (a.notes ?? undefined) === (b.notes ?? undefined) &&
-    a.slot === b.slot &&
-    Boolean(a.out) === Boolean(b.out) &&
-    (a.group ?? undefined) === (b.group ?? undefined) &&
-    (a.logo ?? undefined) === (b.logo ?? undefined) &&
-    (a.registrationId ?? undefined) === (b.registrationId ?? undefined) &&
-    sameStringArray(a.players, b.players) &&
-    sameStringArray(a.tags, b.tags)
+    prev.name.trim() !== next.name.trim() ||
+    (prev.phone ?? "").trim() !== (next.phone ?? "").trim() ||
+    (prev.logo ?? "") !== (next.logo ?? "") ||
+    (prev.registrationId ?? undefined) !== (next.registrationId ?? undefined) ||
+    !sameStringArray(prev.players, next.players)
   );
-}
-
-function teamsEqual(a: readonly Team[], b: readonly Team[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (!isSameTeam(a[i], b[i])) return false;
-  }
-  return true;
-}
-
-function upsertRegIntoTeams(
-  teams: Team[],
-  reg: SyncRegistrationRecord,
-  generateId: () => string,
-): { teams: Team[]; matched: boolean; replacedTeamName?: string; updated: boolean } {
-  const phoneKey = normalizePhoneKey(reg.whatsapp);
-  const regIdx = teams.findIndex((t) => t.registrationId === reg.id);
-  const phoneIndices: number[] = [];
-  if (phoneKey) {
-    teams.forEach((t, idx) => {
-      if (normalizePhoneKey(t.phone) === phoneKey) phoneIndices.push(idx);
-    });
-  }
-
-  const primaryIdx = regIdx >= 0 ? regIdx : (phoneIndices[0] ?? -1);
-  if (primaryIdx === -1) {
-    const added = buildTeamFromRegistration(reg, undefined, generateId);
-    return {
-      teams: [...teams, added],
-      matched: false,
-      updated: false,
-    };
-  }
-
-  const primaryExisting = teams[primaryIdx];
-  const clashingTeam = phoneIndices
-    .map((idx) => teams[idx])
-    .find((t) => t.registrationId !== reg.id);
-  const replacedTeamName = clashingTeam?.name;
-
-  const updatedTeam = buildTeamFromRegistration(reg, primaryExisting, generateId);
-  const nextTeams: Team[] = [];
-  teams.forEach((t, idx) => {
-    if (idx === primaryIdx) {
-      nextTeams.push(updatedTeam);
-      return;
-    }
-    const isDuplicateReg = t.registrationId === reg.id;
-    const isDuplicatePhone = phoneKey !== "" && normalizePhoneKey(t.phone) === phoneKey;
-    if (!isDuplicateReg && !isDuplicatePhone) {
-      nextTeams.push(t);
-    }
-  });
-
-  return {
-    teams: nextTeams,
-    matched: true,
-    replacedTeamName,
-    updated: !teamsEqual(teams, nextTeams),
-  };
 }
 
 /**
- * Syncs a single registration status/roster update into a tournament's `teams` list.
- * When phone numbers clash, the latest VERIFIED registration (by `createdAt`) wins.
+ * Updates lightweight slot links in `SavedTournament.data.teams` when a registration's
+ * status changes (`VERIFIED` / `REJECTED` / `PENDING`).
+ * Never stores duplicate `name`/`players`/`phone`/`logo` on linked entries.
  */
-export function syncVerifiedRegistrationToTeams(
-  currentTeams: readonly Team[],
+export function applyRegistrationStatusChangeToStoredTeams(
+  currentStoredTeams: readonly StoredTeamEntry[],
   targetReg: SyncRegistrationRecord,
-  allVerifiedRegs: readonly SyncRegistrationRecord[],
-  options?: {
-    previousPhone?: string | null;
-    generateId?: () => string;
-  },
+  allRegsForPage: readonly SyncRegistrationRecord[],
 ): TeamSyncOutcome {
-  const generateId = options?.generateId ?? (() => globalThis.crypto.randomUUID());
-  const baseTeams = [...currentTeams];
+  const verifiedRegs = allRegsForPage
+    .filter((r) => r.status === "VERIFIED" && r.id !== targetReg.id)
+    .concat(targetReg.status === "VERIFIED" ? [targetReg] : []);
 
-  // Build consistent verified pool reflecting `targetReg`'s latest state.
-  const verifiedPool: SyncRegistrationRecord[] = allVerifiedRegs.filter(
-    (r) => r.status === "VERIFIED" && r.id !== targetReg.id,
+  const winnerByPhone = pickLatestVerifiedByPhone(verifiedRegs);
+  const regById = new Map<string, SyncRegistrationRecord>(
+    allRegsForPage.map((r) => [r.id, r]),
   );
-  if (targetReg.status === "VERIFIED") {
-    verifiedPool.push(targetReg);
-  }
+  regById.set(targetReg.id, targetReg);
 
-  const winnerByPhone = pickLatestVerifiedByPhone(verifiedPool);
   const targetPhone = normalizePhoneKey(targetReg.whatsapp);
-  const prevPhone = normalizePhoneKey(options?.previousPhone);
+  const teams = currentStoredTeams.map(dehydrateTeamForStorage);
+
+  const findLinkIdx = (regId: string, phoneKey: string) => {
+    const byReg = teams.findIndex((t) => t.registrationId === regId);
+    if (byReg >= 0) return byReg;
+    if (!phoneKey) return -1;
+    return teams.findIndex((t) => {
+      if (!t.registrationId) return normalizePhoneKey(t.phone) === phoneKey;
+      const linked = regById.get(t.registrationId);
+      return normalizePhoneKey(linked?.whatsapp) === phoneKey;
+    });
+  };
 
   if (targetReg.status === "VERIFIED") {
     const winner = targetPhone ? winnerByPhone.get(targetPhone) : undefined;
-
     if (winner && winner.id !== targetReg.id) {
-      // A strictly newer VERIFIED registration already holds this phone number.
-      let nextTeams = baseTeams.filter((t) => t.registrationId !== targetReg.id);
-      const ensured = upsertRegIntoTeams(nextTeams, winner, generateId);
-      nextTeams = ensured.teams;
-
-      if (prevPhone && prevPhone !== targetPhone) {
-        const prevWinner = winnerByPhone.get(prevPhone);
-        if (prevWinner) {
-          nextTeams = upsertRegIntoTeams(nextTeams, prevWinner, generateId).teams;
-        }
+      // A strictly newer VERIFIED registration holds this phone
+      const nextTeams = teams.filter((t) => t.registrationId !== targetReg.id);
+      const winnerIdx = nextTeams.findIndex((t) => t.registrationId === winner.id);
+      if (winnerIdx === -1) {
+        nextTeams.push({ id: deterministicTeamIdForReg(winner.id), registrationId: winner.id });
       }
-
       return {
         teams: nextTeams,
-        changed: !teamsEqual(baseTeams, nextTeams),
+        changed: JSON.stringify(teams) !== JSON.stringify(nextTeams),
         action: "kept_newer",
         winningTeamName: winner.teamName,
         winningRegId: winner.id,
       };
     }
 
-    const upsert = upsertRegIntoTeams(baseTeams, targetReg, generateId);
-    let nextTeams = upsert.teams;
-
-    if (prevPhone && prevPhone !== targetPhone) {
-      const prevWinner = winnerByPhone.get(prevPhone);
-      if (prevWinner) {
-        nextTeams = upsertRegIntoTeams(nextTeams, prevWinner, generateId).teams;
-      }
+    const matchIdx = findLinkIdx(targetReg.id, targetPhone);
+    if (matchIdx === -1) {
+      const nextTeams: StoredTeamEntry[] = [
+        ...teams,
+        { id: deterministicTeamIdForReg(targetReg.id), registrationId: targetReg.id },
+      ];
+      return { teams: nextTeams, changed: true, action: "added" };
     }
 
-    const changed = !teamsEqual(baseTeams, nextTeams);
-    const action: TeamSyncAction = !upsert.matched
-      ? "added"
-      : upsert.replacedTeamName
-        ? "replaced"
-        : "updated";
+    const matched = teams[matchIdx];
+    const replacedReg = matched.registrationId
+      ? regById.get(matched.registrationId)
+      : undefined;
+    const replacedTeamName =
+      matched.registrationId !== targetReg.id
+        ? (replacedReg?.teamName ?? matched.name)
+        : undefined;
 
-    return {
-      teams: nextTeams,
-      changed,
-      action,
-      ...(upsert.replacedTeamName ? { replacedTeamName: upsert.replacedTeamName } : {}),
+    const updatedEntry: StoredTeamEntry = {
+      id: matched.id,
+      registrationId: targetReg.id,
+      ...(matched.group ? { group: matched.group } : {}),
+      ...(matched.registrationId === targetReg.id && matched.slot !== undefined
+        ? { slot: matched.slot }
+        : {}),
+      ...(matched.registrationId === targetReg.id && matched.notes
+        ? { notes: matched.notes }
+        : {}),
+      ...(matched.registrationId === targetReg.id && matched.tags?.length
+        ? { tags: matched.tags }
+        : {}),
     };
-  }
 
-  // Un-verified or rejected: remove team owned by targetReg, or restore older verified clash.
-  const ownedIdx = baseTeams.findIndex((t) => t.registrationId === targetReg.id);
-  if (ownedIdx === -1) {
-    return {
-      teams: baseTeams,
-      changed: false,
-      action: "unchanged",
-    };
-  }
-
-  const removedTeamName = baseTeams[ownedIdx].name;
-  const fallbackWinner = targetPhone ? winnerByPhone.get(targetPhone) : undefined;
-  if (fallbackWinner) {
-    const replacedSlot = buildTeamFromRegistration(
-      fallbackWinner,
-      baseTeams[ownedIdx],
-      generateId,
-    );
-    const fallbackPhone = normalizePhoneKey(fallbackWinner.whatsapp);
-    const nextTeams: Team[] = [];
-    baseTeams.forEach((t, idx) => {
-      if (idx === ownedIdx) {
-        nextTeams.push(replacedSlot);
+    const nextTeams: StoredTeamEntry[] = [];
+    teams.forEach((t, idx) => {
+      if (idx === matchIdx) {
+        nextTeams.push(updatedEntry);
         return;
       }
-      const dupReg = t.registrationId === fallbackWinner.id || t.registrationId === targetReg.id;
-      const dupPhone = fallbackPhone !== "" && normalizePhoneKey(t.phone) === fallbackPhone;
-      if (!dupReg && !dupPhone) {
-        nextTeams.push(t);
-      }
+      const dupReg = t.registrationId === targetReg.id;
+      const tPhone = t.registrationId
+        ? normalizePhoneKey(regById.get(t.registrationId)?.whatsapp)
+        : normalizePhoneKey(t.phone);
+      const dupPhone = targetPhone !== "" && tPhone === targetPhone;
+      if (!dupReg && !dupPhone) nextTeams.push(t);
     });
 
     return {
       teams: nextTeams,
-      changed: !teamsEqual(baseTeams, nextTeams),
-      action: "fallback_to_other",
-      winningTeamName: fallbackWinner.teamName,
-      winningRegId: fallbackWinner.id,
-      removedTeamName,
+      changed: JSON.stringify(teams) !== JSON.stringify(nextTeams),
+      action: replacedTeamName ? "replaced" : "updated",
+      ...(replacedTeamName ? { replacedTeamName } : {}),
     };
   }
 
-  const nextTeams = baseTeams.filter((t) => t.registrationId !== targetReg.id);
+  // Un-verified (PENDING / REJECTED)
+  const ownedIdx = teams.findIndex((t) => t.registrationId === targetReg.id);
+  if (ownedIdx === -1) {
+    return { teams, changed: false, action: "unchanged" };
+  }
+
+  const fallbackWinner = targetPhone ? winnerByPhone.get(targetPhone) : undefined;
+  if (fallbackWinner) {
+    const fallbackPhone = normalizePhoneKey(fallbackWinner.whatsapp);
+    const nextTeams: StoredTeamEntry[] = [];
+    teams.forEach((t, idx) => {
+      if (idx === ownedIdx) {
+        nextTeams.push({
+          id: t.id,
+          registrationId: fallbackWinner.id,
+          ...(t.group ? { group: t.group } : {}),
+        });
+        return;
+      }
+      const dupReg = t.registrationId === fallbackWinner.id || t.registrationId === targetReg.id;
+      const tPhone = t.registrationId
+        ? normalizePhoneKey(regById.get(t.registrationId)?.whatsapp)
+        : normalizePhoneKey(t.phone);
+      const dupPhone = fallbackPhone !== "" && tPhone === fallbackPhone;
+      if (!dupReg && !dupPhone) nextTeams.push(t);
+    });
+    return {
+      teams: nextTeams,
+      changed: true,
+      action: "fallback_to_other",
+      winningTeamName: fallbackWinner.teamName,
+      winningRegId: fallbackWinner.id,
+      removedTeamName: targetReg.teamName,
+    };
+  }
+
+  const nextTeams = teams.filter((t) => t.registrationId !== targetReg.id);
   return {
     teams: nextTeams,
-    changed: !teamsEqual(baseTeams, nextTeams),
+    changed: true,
     action: "removed",
-    removedTeamName,
+    removedTeamName: targetReg.teamName,
   };
 }
 
 /**
- * Bulk-syncs all winning VERIFIED registrations (latest per phone) into `currentTeams`.
+ * Maps edits made to a tournament `Team` (e.g. via Edit Teams) back to the
+ * linked `TournamentRegistration` record while preserving player IDs.
+ * Returns null if no fields on the registration need updating.
  */
-export function syncAllVerifiedRegistrationsToTeams(
-  currentTeams: readonly Team[],
-  allVerifiedRegs: readonly SyncRegistrationRecord[],
-  generateId: () => string = () => globalThis.crypto.randomUUID(),
-): TeamSyncOutcome {
-  const verifiedOnly = allVerifiedRegs.filter((r) => r.status === "VERIFIED");
-  const winnerByPhone = pickLatestVerifiedByPhone(verifiedOnly);
-  const winners = verifiedOnly
-    .filter((r) => {
-      const key = normalizePhoneKey(r.whatsapp);
-      return !key || winnerByPhone.get(key)?.id === r.id;
-    })
-    .sort((a, b) => compareRegistrationsByRecency(a, b));
+export function buildRegistrationUpdateFromTeam(
+  team: Team,
+  existingReg: SyncRegistrationWithIds,
+): {
+  teamName: string;
+  teamLogoUrl: string | null;
+  iglName: string;
+  iglId: string | null;
+  whatsapp: string | null;
+  player2Ign: string | null;
+  player2Id: string | null;
+  player3Ign: string | null;
+  player3Id: string | null;
+  player4Ign: string | null;
+  player4Id: string | null;
+  extraPlayers: { ign: string; id: string }[];
+} | null {
+  const nextTeamName = team.name.trim() || existingReg.teamName;
 
-  let teams = [...currentTeams];
-  let addedCount = 0;
-  let replacedCount = 0;
-  let updatedCount = 0;
-
-  for (const reg of winners) {
-    const res = upsertRegIntoTeams(teams, reg, generateId);
-    teams = res.teams;
-    if (!res.matched) addedCount++;
-    else if (res.replacedTeamName) replacedCount++;
-    else if (res.updated) updatedCount++;
+  const seenPlayers = new Set<string>();
+  const nextPlayers: string[] = [];
+  for (const raw of team.players ?? []) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seenPlayers.has(key)) continue;
+    seenPlayers.add(key);
+    nextPlayers.push(trimmed);
   }
 
+  const oldSlots: Array<{ ign: string; id: string }> = [
+    { ign: (existingReg.iglName ?? "").trim(), id: (existingReg.iglId ?? "").trim() },
+    { ign: (existingReg.player2Ign ?? "").trim(), id: (existingReg.player2Id ?? "").trim() },
+    { ign: (existingReg.player3Ign ?? "").trim(), id: (existingReg.player3Id ?? "").trim() },
+    { ign: (existingReg.player4Ign ?? "").trim(), id: (existingReg.player4Id ?? "").trim() },
+    ...sanitizeExtraPlayers(existingReg.extraPlayers).map((ep) => ({
+      ign: ep.ign.trim(),
+      id: ep.id.trim(),
+    })),
+  ];
+
+  const oldIdByIgn = new Map<string, string>();
+  for (const slot of oldSlots) {
+    if (slot.ign && slot.id) {
+      const k = slot.ign.toLowerCase();
+      if (!oldIdByIgn.has(k)) oldIdByIgn.set(k, slot.id);
+    }
+  }
+
+  const presentNewIgns = new Set(nextPlayers.map((p) => p.toLowerCase()));
+  const usedIds = new Set<string>();
+  const mappedSlots = nextPlayers.map((ign, idx) => {
+    const k = ign.toLowerCase();
+    const matchedId = oldIdByIgn.get(k);
+    if (matchedId && !usedIds.has(matchedId)) {
+      usedIds.add(matchedId);
+      return { ign, id: matchedId };
+    }
+    const oldAtSlot = oldSlots[idx];
+    if (
+      oldAtSlot?.id &&
+      !usedIds.has(oldAtSlot.id) &&
+      (!oldAtSlot.ign || !presentNewIgns.has(oldAtSlot.ign.toLowerCase()))
+    ) {
+      usedIds.add(oldAtSlot.id);
+      return { ign, id: oldAtSlot.id };
+    }
+    return { ign, id: "" };
+  });
+
+  const nextIglName = mappedSlots[0]?.ign || existingReg.iglName;
+  const nextIglId = mappedSlots[0] ? (mappedSlots[0].id || null) : existingReg.iglId;
+  const nextP2Ign = mappedSlots[1]?.ign ?? null;
+  const nextP2Id = mappedSlots[1] ? (mappedSlots[1].id || null) : null;
+  const nextP3Ign = mappedSlots[2]?.ign ?? null;
+  const nextP3Id = mappedSlots[2] ? (mappedSlots[2].id || null) : null;
+  const nextP4Ign = mappedSlots[3]?.ign ?? null;
+  const nextP4Id = mappedSlots[3] ? (mappedSlots[3].id || null) : null;
+  const nextExtra = mappedSlots[4] ? [{ ign: mappedSlots[4].ign, id: mappedSlots[4].id }] : [];
+
+  const nextWhatsapp =
+    team.phone?.trim() && !isSamePhone(team.phone, existingReg.whatsapp)
+      ? (formatStoredPhone(team.phone) ?? team.phone.trim())
+      : existingReg.whatsapp;
+
+  const nextLogoUrl =
+    typeof team.logo === "string" && team.logo.trim()
+      ? team.logo.trim()
+      : team.registrationId === existingReg.id
+        ? null
+        : existingReg.teamLogoUrl;
+
+  const oldExtra = sanitizeExtraPlayers(existingReg.extraPlayers);
+  const extraUnchanged =
+    oldExtra.length === nextExtra.length &&
+    oldExtra.every((e, i) => e.ign === nextExtra[i].ign && e.id === nextExtra[i].id);
+
+  const unchanged =
+    nextTeamName === existingReg.teamName &&
+    (nextLogoUrl ?? null) === (existingReg.teamLogoUrl ?? null) &&
+    nextIglName === existingReg.iglName &&
+    (nextIglId ?? null) === (existingReg.iglId ?? null) &&
+    (nextWhatsapp ?? null) === (existingReg.whatsapp ?? null) &&
+    (nextP2Ign ?? null) === (existingReg.player2Ign ?? null) &&
+    (nextP2Id ?? null) === (existingReg.player2Id ?? null) &&
+    (nextP3Ign ?? null) === (existingReg.player3Ign ?? null) &&
+    (nextP3Id ?? null) === (existingReg.player3Id ?? null) &&
+    (nextP4Ign ?? null) === (existingReg.player4Ign ?? null) &&
+    (nextP4Id ?? null) === (existingReg.player4Id ?? null) &&
+    extraUnchanged;
+
+  if (unchanged) return null;
+
   return {
-    teams,
-    changed: !teamsEqual(currentTeams, teams),
-    action: "bulk_synced",
-    addedCount,
-    replacedCount,
-    updatedCount,
+    teamName: nextTeamName,
+    teamLogoUrl: nextLogoUrl ?? null,
+    iglName: nextIglName,
+    iglId: nextIglId,
+    whatsapp: nextWhatsapp ?? null,
+    player2Ign: nextP2Ign,
+    player2Id: nextP2Id,
+    player3Ign: nextP3Ign,
+    player3Id: nextP3Id,
+    player4Ign: nextP4Ign,
+    player4Id: nextP4Id,
+    extraPlayers: nextExtra,
   };
 }

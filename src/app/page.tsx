@@ -95,7 +95,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   const {
     tournaments, setTournaments, tournament, setTournament,
     pastTeams, setPastTeams, pageLoaded,
-    save: rawSave, applyServerTournament,
+    save: rawSave, applyServerTournament, flushSync, getLatestTournament,
   } = useCloudSync();
   const sub = useSubscription();
   const { guard } = sub;
@@ -373,7 +373,8 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   const saveEditTeam = () => {
     if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; }
     if (!tournament || !editingTeam) return;
-    const liveTeam = tournament.teams.find(t => t.id === editingTeam.id) || editingTeam;
+    const latestTournament = getLatestTournament(tournament.id) ?? tournament;
+    const liveTeam = latestTournament.teams.find(t => t.id === editingTeam.id) || editingTeam;
     const updatedTeam = {
       ...liveTeam,
       name: editTeamForm.name.trim() || liveTeam.name,
@@ -381,8 +382,8 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
       phone: editTeamForm.phone.trim() || liveTeam.phone,
       logo: editTeamForm.logo || undefined,
     };
-    const updated = tournament.teams.map((t) => t.id === editingTeam.id ? updatedTeam : t);
-    save({ ...tournament, teams: updated });
+    const updated = latestTournament.teams.map((t) => t.id === editingTeam.id ? updatedTeam : t);
+    save({ ...latestTournament, teams: updated });
     // Auto-upsert wallet when phone is present
     if (updatedTeam.phone) {
       const captainName = updatedTeam.players?.[0] || updatedTeam.name;
@@ -669,6 +670,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
         onImportOpen={() => { if (!sub.isActive && !sub.isAdmin) { sub.openNudge("AUTO"); return; } setShowImportCode(true); }}
         save={save}
         onTournamentUpdated={applyServerTournament}
+        onBeforeOpenRegistration={flushSync}
         sub={sub}
       />
 
@@ -739,7 +741,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
             setEditingTeam(team);
             setEditTeamForm({
               name: team.name,
-              tags: "",
+              tags: (team.tags ?? []).join(", "),
               players: (team.players ?? []).join(", "),
               phone: team.phone ?? "",
               logo: team.logo ?? "",

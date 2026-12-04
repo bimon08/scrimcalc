@@ -1,11 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
-
-// Normalize phone to last 10 digits (handles +91, 0-prefix, any country code)
-const normalizePhone = (p: string) => {
-  const d = p.replace(/\D/g, "");
-  return d.length > 10 ? d.slice(-10) : d;
-};
+import { normalizePhoneKey } from "@/lib/phone";
+import { hydrateSavedTournaments } from "@/lib/registrationTeamSync.server";
 
 // GET /api/pay/[token]/tournaments
 // Returns all ACTIVE tournaments belonging to the wallet owner.
@@ -32,14 +28,16 @@ export async function GET(_: Request, { params }: { params: Promise<{ token: str
   if (!wallet) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   const bookedIds = new Set(wallet.bookings.map((b) => b.tournamentId));
-  const walletNorm = wallet.phone ? normalizePhone(wallet.phone) : null;
+  const walletNorm = normalizePhoneKey(wallet.phone);
+  const hydratedTournaments = await hydrateSavedTournaments(wallet.user.savedTournaments);
+  const feeById = new Map(wallet.user.savedTournaments.map((t) => [t.id, t.entryFee]));
+
   // Auto-create bookings for teams that are IN (not out) and match this wallet's phone
   if (walletNorm) {
-    for (const t of wallet.user.savedTournaments) {
+    for (const t of hydratedTournaments) {
       if (bookedIds.has(t.id)) continue;
-      const data = t.data as { teams?: { phone?: string; name?: string; players?: string[]; out?: boolean }[] };
-      const matchingTeam = (data.teams ?? []).find(
-        (team) => !team.out && team.phone && normalizePhone(team.phone) === walletNorm
+      const matchingTeam = (t.teams ?? []).find(
+        (team) => !team.out && team.phone && normalizePhoneKey(team.phone) === walletNorm
       );
       if (!matchingTeam) continue;
       const roster = { teamName: matchingTeam.name ?? "", players: matchingTeam.players ?? [] };
@@ -47,7 +45,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ token: str
         data: {
           walletId: wallet.id,
           tournamentId: t.id,
-          entryFee: t.entryFee ?? 0,
+          entryFee: feeById.get(t.id) ?? 0,
           status: "PENDING",
           bookedByAdmin: true,
           roster,

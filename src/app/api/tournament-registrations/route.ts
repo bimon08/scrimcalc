@@ -2,7 +2,10 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@root/auth";
 import { Team } from "@/lib/types";
-import { syncSavedTournamentWithRegistrations } from "@/lib/registrationTeamSync.server";
+import {
+  hydrateSingleSavedTournament,
+  updateRegistrationStatusAndHydrate,
+} from "@/lib/registrationTeamSync.server";
 
 /** Get current user */
 async function getUser() {
@@ -11,10 +14,8 @@ async function getUser() {
   return { id: session.user.id };
 }
 
-function summarizeTeams(data: unknown) {
-  const raw = (data ?? null) as { teams?: Team[] } | null;
-  if (!Array.isArray(raw?.teams)) return [];
-  return raw.teams.map((t) => ({
+function summarizeTeams(teams: readonly Team[]) {
+  return teams.map((t) => ({
     id: t.id,
     name: t.name,
     phone: t.phone ?? null,
@@ -24,7 +25,7 @@ function summarizeTeams(data: unknown) {
 }
 
 // GET /api/tournament-registrations?tournamentId=<savedTournamentId>
-// Returns registrations for a tournament page linked to the given savedTournamentId
+// Returns registrations + hydrated tournament for a tournament page linked to savedTournamentId
 export async function GET(req: NextRequest) {
   const user = await getUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -47,9 +48,13 @@ export async function GET(req: NextRequest) {
     }),
     prisma.savedTournament.findFirst({
       where: { id: tournamentId, userId: user.id },
-      select: { data: true },
+      select: { id: true, data: true, shareToken: true, shortCode: true },
     }),
   ]);
+
+  const hydratedTournament = savedTournament
+    ? await hydrateSingleSavedTournament(savedTournament)
+    : null;
 
   const counts = {
     total: registrations.length,
@@ -62,11 +67,12 @@ export async function GET(req: NextRequest) {
     registrations,
     counts,
     page: { name: page.name, slug: page.slug },
-    tournamentTeams: summarizeTeams(savedTournament?.data),
+    tournament: hydratedTournament,
+    tournamentTeams: summarizeTeams(hydratedTournament?.teams ?? []),
   });
 }
 
-// PATCH /api/tournament-registrations — update registration status & sync tournament team list
+// PATCH /api/tournament-registrations — update registration status & return hydrated tournament
 export async function PATCH(req: NextRequest) {
   const user = await getUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -94,7 +100,7 @@ export async function PATCH(req: NextRequest) {
   let tournament = null;
   let teamSync = null;
   if (reg.tournament.savedTournamentId) {
-    const syncRes = await syncSavedTournamentWithRegistrations({
+    const syncRes = await updateRegistrationStatusAndHydrate({
       tournamentPageId: reg.tournament.id,
       savedTournamentId: reg.tournament.savedTournamentId,
       ownerUserId: user.id,
@@ -105,29 +111,4 @@ export async function PATCH(req: NextRequest) {
   }
 
   return Response.json({ registration: updated, tournament, teamSync });
-}
-
-// POST /api/tournament-registrations — bulk sync verified registrations into tournament team list
-export async function POST(req: NextRequest) {
-  const user = await getUser();
-  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
-
-  const { tournamentId } = (await req.json()) as { tournamentId?: string };
-  if (!tournamentId) return Response.json({ error: "tournamentId required" }, { status: 400 });
-
-  const page = await prisma.tournamentPage.findUnique({
-    where: { savedTournamentId: tournamentId },
-    select: { id: true, userId: true, savedTournamentId: true },
-  });
-  if (!page) return Response.json({ error: "No registration page found" }, { status: 404 });
-  if (page.userId !== user.id) return Response.json({ error: "Forbidden" }, { status: 403 });
-  if (!page.savedTournamentId) return Response.json({ error: "No linked tournament" }, { status: 400 });
-
-  const { tournament, teamSync } = await syncSavedTournamentWithRegistrations({
-    tournamentPageId: page.id,
-    savedTournamentId: page.savedTournamentId,
-    ownerUserId: user.id,
-  });
-
-  return Response.json({ tournament, teamSync });
 }

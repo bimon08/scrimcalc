@@ -3,6 +3,12 @@ import { NextResponse } from "next/server";
 import { Tournament, Team } from "@/lib/types";
 import { resolveAuth } from "@/lib/resolveAuth";
 import { uniqueSlug } from "@/lib/slugify";
+import { normalizePhoneKey } from "@/lib/phone";
+import {
+  applyTeamEditsToRegistrationsAndDehydrate,
+  hydrateSavedTournaments,
+  hydrateSingleSavedTournament,
+} from "@/lib/registrationTeamSync.server";
 
 // GET /api/tournaments — fetch all tournaments for the current user (or collaborator)
 export async function GET(req: Request) {
@@ -14,12 +20,7 @@ export async function GET(req: Request) {
     orderBy: { updatedAt: "desc" },
   });
 
-  const tournaments = rows.map(({ data, shareToken, shortCode }) => {
-    const t = data as Record<string, unknown>;
-    if (shareToken) t.shareToken = shareToken;
-    if (shortCode)  t.shortCode  = shortCode;
-    return t;
-  });
+  const tournaments = await hydrateSavedTournaments(rows);
   // Also fetch the user's shared codes for imported tournaments
   const user = await prisma.user.findUnique({
     where: { id: caller.userId },
@@ -33,7 +34,7 @@ export async function GET(req: Request) {
   });
 }
 
-// PUT /api/tournaments — server-side team-level merge upsert
+// PUT /api/tournaments — server-side team-level merge upsert (single-storage dehydrated links)
 export async function PUT(req: Request) {
   const caller = await resolveAuth(req);
   if (!caller) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -49,16 +50,22 @@ export async function PUT(req: Request) {
     });
   }
 
+  const hydratedTeamsById = new Map<string, Team[]>();
+
   await Promise.all(
     tournaments.map(async (incoming) => {
       const stored = await prisma.savedTournament.findUnique({ where: { id: incoming.id } });
+      const storedHydrated = stored ? await hydrateSingleSavedTournament(stored) : null;
       let mergedData: Tournament = incoming;
 
-      if (stored) {
-        const storedT = stored.data as unknown as Tournament;
+      if (storedHydrated) {
+        const storedTs = storedHydrated.updatedAt ? Date.parse(storedHydrated.updatedAt) : 0;
+        const incomingTs = incoming.updatedAt ? Date.parse(incoming.updatedAt) : 0;
+        const storedIsNewer = storedTs > 0 && incomingTs > 0 && storedTs > incomingTs;
+
         // Team-level union: keep teams from both sides
         const incomingTeamMap = new Map<string, Team>((incoming.teams ?? []).map(t => [t.id, t]));
-        const storedTeamMap   = new Map<string, Team>((storedT.teams  ?? []).map(t => [t.id, t]));
+        const storedTeamMap   = new Map<string, Team>((storedHydrated.teams ?? []).map(t => [t.id, t]));
         const allTeamIds = new Set([...incomingTeamMap.keys(), ...storedTeamMap.keys()]);
         const mergedTeams: Team[] = [];
         allTeamIds.forEach(id => {
@@ -66,6 +73,19 @@ export async function PUT(req: Request) {
           const sto = storedTeamMap.get(id);
           if (!inc) { mergedTeams.push(sto!); return; }
           if (!sto) { mergedTeams.push(inc); return; }
+          const incEdited = Boolean(inc.editedAt);
+          if (storedIsNewer && !incEdited) {
+            mergedTeams.push({
+              ...inc,
+              ...sto,
+              phone: sto.phone || inc.phone || undefined,
+              players: (sto.players?.length ? sto.players : inc.players) ?? [],
+              ...(sto.registrationId || inc.registrationId
+                ? { registrationId: sto.registrationId ?? inc.registrationId }
+                : {}),
+            });
+            return;
+          }
           // Both exist — incoming wins, stored fills gaps
           mergedTeams.push({
             ...sto,
@@ -77,13 +97,29 @@ export async function PUT(req: Request) {
               : {}),
           });
         });
-        mergedData = { ...incoming, teams: mergedTeams };
+        mergedData = storedIsNewer
+          ? { ...incoming, ...storedHydrated, teams: mergedTeams }
+          : { ...incoming, teams: mergedTeams };
       }
+
+      const { storedTeams, hydratedTeams } = await applyTeamEditsToRegistrationsAndDehydrate({
+        savedTournamentId: incoming.id,
+        mergedTeams: mergedData.teams ?? [],
+        incomingTeams: incoming.teams ?? [],
+        storedHydratedTeams: storedHydrated?.teams ?? [],
+        incomingUpdatedAt: incoming.updatedAt,
+      });
+      hydratedTeamsById.set(incoming.id, hydratedTeams);
+
+      const dataToStore = {
+        ...mergedData,
+        teams: storedTeams,
+      };
 
       return prisma.savedTournament.upsert({
         where: { id: incoming.id },
         update: {
-          data: mergedData as object,
+          data: dataToStore as object,
           userId: caller.userId,
           entryFee: incoming.entryFee ?? 0,
           isActive: incoming.isActive ?? false,
@@ -91,7 +127,7 @@ export async function PUT(req: Request) {
         create: {
           id: incoming.id,
           userId: caller.userId,
-          data: mergedData as object,
+          data: dataToStore as object,
           entryFee: incoming.entryFee ?? 0,
           isActive: incoming.isActive ?? false,
         },
@@ -127,13 +163,12 @@ export async function PUT(req: Request) {
   // Run auto-book logic for any active tournaments
   for (const incoming of tournaments) {
     if (!incoming.isActive) continue;
-    
+
+    const hydratedTeams = hydratedTeamsById.get(incoming.id) ?? incoming.teams ?? [];
     // Find all IN teams with phone numbers
-    const activeTeams = (incoming.teams ?? []).filter(t => !t.out && t.phone);
+    const activeTeams = hydratedTeams.filter(t => !t.out && t.phone);
     if (!activeTeams.length) continue;
 
-    const normalize = (p: string) => { const d = p.replace(/\D/g, ""); return d.length > 10 ? d.slice(-10) : d; };
-    
     // Find matching wallets
     const wallets = await prisma.wallet.findMany({
       where: { userId: caller.userId, phone: { not: null } },
@@ -148,21 +183,21 @@ export async function PUT(req: Request) {
     const bookedIds = new Set(existingBookings.map(b => b.walletId));
 
     for (const team of activeTeams) {
-      const phoneDigits = (team.phone as string).replace(/\D/g, "");
-      if (phoneDigits.length < 7) continue;
-      
-      const wallet = wallets.find(w => normalize(w.phone ?? "") === normalize(phoneDigits));
+      const phoneKey = normalizePhoneKey(team.phone);
+      if (!phoneKey) continue;
+
+      const wallet = wallets.find(w => normalizePhoneKey(w.phone) === phoneKey);
       if (!wallet || bookedIds.has(wallet.id)) continue;
-      
+
       const roster = { teamName: team.name ?? "", players: team.players ?? [] };
       await prisma.slotBooking.create({
-        data: { 
-          walletId: wallet.id, 
-          tournamentId: incoming.id, 
-          entryFee: incoming.entryFee ?? 0, 
-          status: "PENDING", 
-          bookedByAdmin: true, 
-          roster 
+        data: {
+          walletId: wallet.id,
+          tournamentId: incoming.id,
+          entryFee: incoming.entryFee ?? 0,
+          status: "PENDING",
+          bookedByAdmin: true,
+          roster
         },
       }).catch(() => {});
       bookedIds.add(wallet.id);
