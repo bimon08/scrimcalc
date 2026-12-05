@@ -170,6 +170,116 @@ function Particles({ style, color }: { style: string; color: string }) {
   );
 }
 
+interface UploadFileResult {
+  url?: string;
+  error?: string;
+}
+
+async function uploadPublicImage(
+  file: File,
+  folder: string,
+  silent = false,
+): Promise<UploadFileResult> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = new FormData();
+      fd.append("file", file, file.name || "image.jpg");
+      fd.append("folder", folder);
+      const res = await fetch("/api/upload/public", { method: "POST", body: fd });
+      if (res.ok) {
+        const d = (await res.json()) as { url?: string };
+        if (d.url) return { url: d.url };
+        return { error: "Upload succeeded without file URL" };
+      }
+      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+      const msg =
+        res.status === 413
+          ? "Image file is too large — please try a smaller screenshot"
+          : errBody.error || `Server error (${res.status})`;
+      if (res.status >= 500 && attempt === 0) continue;
+      if (!silent) console.error("Public upload failed:", res.status, msg);
+      return { error: msg };
+    } catch (err) {
+      if (attempt === 0) continue;
+      if (!silent) console.error("Public upload network/file error:", err);
+      return {
+        error: "Could not upload image — check connection or re-select screenshot",
+      };
+    }
+  }
+  return { error: "Upload failed" };
+}
+
+/**
+ * Starts uploading a selected image silently in the background so submitting
+ * is near-instant, without showing upload status or errors until Submit.
+ */
+function useEagerImageUpload(folder: string | null) {
+  const [file, setFile] = useState<File | null>(null);
+  const seqRef = useRef(0);
+  const uploadedUrlRef = useRef<string | null>(null);
+  const fileRef = useRef<File | null>(null);
+  const folderRef = useRef<string | null>(folder);
+  const inFlightRef = useRef<{ seq: number; promise: Promise<UploadFileResult> } | null>(null);
+
+  useEffect(() => {
+    folderRef.current = folder;
+  }, [folder]);
+
+  const startUpload = (
+    nextFile: File,
+    seq: number,
+    targetFolder: string,
+    silent: boolean,
+  ): Promise<UploadFileResult> => {
+    const promise = uploadPublicImage(nextFile, targetFolder, silent).then((res) => {
+      if (seqRef.current !== seq) return {};
+      if (inFlightRef.current?.seq === seq) inFlightRef.current = null;
+      if (res.url) {
+        uploadedUrlRef.current = res.url;
+      }
+      return res;
+    });
+    inFlightRef.current = { seq, promise };
+    return promise;
+  };
+
+  const selectFile = (nextFile: File | null) => {
+    const seq = ++seqRef.current;
+    fileRef.current = nextFile;
+    uploadedUrlRef.current = null;
+    inFlightRef.current = null;
+    setFile(nextFile);
+
+    if (!nextFile) return;
+
+    const targetFolder = folderRef.current;
+    if (!targetFolder) return;
+
+    void startUpload(nextFile, seq, targetFolder, true);
+  };
+
+  const ensureUploaded = async (targetFolder: string): Promise<UploadFileResult | null> => {
+    if (!fileRef.current) return null;
+    if (uploadedUrlRef.current) return { url: uploadedUrlRef.current };
+    const seq = seqRef.current;
+    if (inFlightRef.current?.seq === seq) {
+      const res = await inFlightRef.current.promise;
+      if (res.url) return res;
+      if (seqRef.current !== seq || !fileRef.current) return { error: "Upload cancelled" };
+      // Silent background upload failed earlier — retry loudly now that user clicked Submit
+      return await startUpload(fileRef.current, seq, targetFolder, false);
+    }
+    return await startUpload(fileRef.current, seq, targetFolder, false);
+  };
+
+  return {
+    file,
+    selectFile,
+    ensureUploaded,
+  };
+}
+
 /* ── File Upload ── */
 function FileZone({
   id,
@@ -457,7 +567,9 @@ export default function TournamentRegistrationPage() {
   // Form state
   const [state, setState] = useState("");
   const [teamName, setTeamName] = useState("");
-  const [teamLogo, setTeamLogo] = useState<File | null>(null);
+  const teamLogoUpload = useEagerImageUpload(config ? `logos/${config.slug}` : slug ? `logos/${slug}` : null);
+  const teamLogo = teamLogoUpload.file;
+  const setTeamLogo = teamLogoUpload.selectFile;
   const [existingTeamLogoUrl, setExistingTeamLogoUrl] = useState<string | null>(null);
   const [iglName, setIglName] = useState("");
   const [iglId, setIglId] = useState("");
@@ -470,7 +582,11 @@ export default function TournamentRegistrationPage() {
   const [p4Ign, setP4Ign] = useState("");
   const [p4Id, setP4Id] = useState("");
   const [extraPlayers, setExtraPlayers] = useState<ExtraPlayer[]>([]);
-  const [paymentProof, setPaymentProof] = useState<File | null>(null);
+  const paymentProofUpload = useEagerImageUpload(
+    config ? `payments/${config.slug}` : slug ? `payments/${slug}` : null,
+  );
+  const paymentProof = paymentProofUpload.file;
+  const setPaymentProof = paymentProofUpload.selectFile;
   const [existingPaymentProofUrl, setExistingPaymentProofUrl] = useState<string | null>(null);
   const [utrNumber, setUtrNumber] = useState("");
   const [showUtrHelp, setShowUtrHelp] = useState(false);
@@ -699,49 +815,19 @@ export default function TournamentRegistrationPage() {
     return hints;
   };
 
-  const uploadFile = async (
-    file: File,
-    folder: string,
-  ): Promise<{ url?: string; error?: string }> => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const fd = new FormData();
-        fd.append("file", file, file.name || "image.jpg");
-        fd.append("folder", folder);
-        const res = await fetch("/api/upload/public", { method: "POST", body: fd });
-        if (res.ok) {
-          const d = (await res.json()) as { url?: string };
-          if (d.url) return { url: d.url };
-          return { error: "Upload succeeded without file URL" };
-        }
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        const msg =
-          res.status === 413
-            ? "Image file is too large — please try a smaller screenshot"
-            : errBody.error || `Server error (${res.status})`;
-        if (res.status >= 500 && attempt === 0) continue;
-        console.error("Public upload failed:", res.status, msg);
-        return { error: msg };
-      } catch (err) {
-        if (attempt === 0) continue;
-        console.error("Public upload network/file error:", err);
-        return {
-          error: "Could not upload image — check connection or re-select screenshot",
-        };
-      }
-    }
-    return { error: "Upload failed" };
-  };
-
   const handleSubmit = async () => {
     if (!config) return;
     setSubmitting(true);
     try {
       let teamLogoUrl: string | null | undefined = existingTeamLogoUrl;
       if (teamLogo) {
-        const uploaded = await uploadFile(teamLogo, `logos/${config.slug}`);
-        if (!uploaded.url) {
-          toast.error(uploaded.error ? `Failed to upload team logo: ${uploaded.error}` : "Failed to upload team logo");
+        const uploaded = await teamLogoUpload.ensureUploaded(`logos/${config.slug}`);
+        if (!uploaded?.url) {
+          toast.error(
+            uploaded?.error
+              ? `Failed to upload team logo: ${uploaded.error}`
+              : "Failed to upload team logo",
+          );
           setSubmitting(false);
           return;
         }
@@ -753,10 +839,10 @@ export default function TournamentRegistrationPage() {
       if (isEditing && savedReg) {
         let paymentProofUrl: string | null | undefined = isResubmitting ? existingPaymentProofUrl : undefined;
         if (isResubmitting && paymentProof) {
-          const uploaded = await uploadFile(paymentProof, `payments/${config.slug}`);
-          if (!uploaded.url) {
+          const uploaded = await paymentProofUpload.ensureUploaded(`payments/${config.slug}`);
+          if (!uploaded?.url) {
             toast.error(
-              uploaded.error
+              uploaded?.error
                 ? `Failed to upload payment screenshot: ${uploaded.error}`
                 : "Failed to upload payment screenshot",
             );
@@ -829,10 +915,10 @@ export default function TournamentRegistrationPage() {
       // Create new registration
       let paymentProofUrl: string | undefined;
       if (paymentProof) {
-        const uploaded = await uploadFile(paymentProof, `payments/${config.slug}`);
-        if (!uploaded.url) {
+        const uploaded = await paymentProofUpload.ensureUploaded(`payments/${config.slug}`);
+        if (!uploaded?.url) {
           toast.error(
-            uploaded.error
+            uploaded?.error
               ? `Failed to upload payment screenshot: ${uploaded.error}`
               : "Failed to upload payment screenshot",
           );

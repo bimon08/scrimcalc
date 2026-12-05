@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { authFetch } from "@/lib/authFetch";
 import { Tournament } from "@/lib/types";
 import { normalizePhoneKey, toWhatsAppNumber } from "@/lib/phone";
-import { isRemoteImageUrl, optimizeTeamLogoFile } from "@/lib/teamLogo";
+import { isRemoteImageUrl } from "@/lib/teamLogo";
 import {
   compareRegistrationsByRecency,
   pickLatestVerifiedByPhone,
@@ -143,10 +143,7 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [updating, setUpdating] = useState<Set<string>>(new Set());
   const [previewImage, setPreviewImage] = useState<string | null>(null);
-  const [uploadingLogoId, setUploadingLogoId] = useState<string | null>(null);
   const [failedLogoIds, setFailedLogoIds] = useState<Set<string>>(new Set());
-  const logoInputRef = useRef<HTMLInputElement>(null);
-  const logoTargetRegIdRef = useRef<string | null>(null);
   const statusQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // ── Settings state ──
@@ -317,69 +314,6 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
     });
   };
 
-  const updateRegLogo = async (id: string, teamLogoUrl: string | null) => {
-    setUpdating(prev => new Set(prev).add(id));
-    try {
-      const res = await authFetch("/api/tournament-registrations", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, teamLogoUrl }),
-      });
-      if (!res.ok) {
-        toast.error("Failed to update team logo");
-        return;
-      }
-      const data = (await res.json()) as { tournament?: Tournament | null };
-      applyTournamentFromResponse(data.tournament);
-      setFailedLogoIds(prev => {
-        const n = new Set(prev);
-        n.delete(id);
-        return n;
-      });
-      toast.success(teamLogoUrl ? "Team logo updated ✅" : "Team logo removed");
-      await fetchRegs();
-    } catch {
-      toast.error("Failed to update team logo");
-    } finally {
-      setUpdating(prev => { const n = new Set(prev); n.delete(id); return n; });
-    }
-  };
-
-  const handleAdminLogoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    const targetId = logoTargetRegIdRef.current;
-    e.target.value = "";
-    logoTargetRegIdRef.current = null;
-    if (!file || !targetId) return;
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please select an image file");
-      return;
-    }
-
-    setUploadingLogoId(targetId);
-    try {
-      const optimized = await optimizeTeamLogoFile(file);
-      const fd = new FormData();
-      fd.append("file", optimized);
-      const uploadRes = await authFetch("/api/upload", { method: "POST", body: fd });
-      if (!uploadRes.ok) {
-        const err = await uploadRes.json().catch(() => ({}));
-        toast.error(err.error || "Logo upload failed");
-        return;
-      }
-      const { url } = (await uploadRes.json()) as { url?: string };
-      if (!url) {
-        toast.error("Logo upload failed");
-        return;
-      }
-      await updateRegLogo(targetId, url);
-    } catch {
-      toast.error("Failed to upload team logo");
-    } finally {
-      setUploadingLogoId(null);
-    }
-  };
-
   const openWhatsApp = (phone: string) => {
     const num = toWhatsAppNumber(phone);
     if (num) window.open(`https://wa.me/${num}`, "_blank");
@@ -440,13 +374,6 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col" style={{ background: "#0a0614" }}>
-      <input
-        ref={logoInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={handleAdminLogoSelected}
-      />
       {/* Header */}
       <div className="flex items-center gap-3 px-4 pt-5 pb-2 shrink-0">
         <button onClick={onClose} className="p-2 rounded-full press-scale" style={{ background: "rgba(255,255,255,0.07)", color: "rgba(196,181,253,0.7)" }}>
@@ -627,52 +554,26 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                                 </div>
                               </div>
                             )}
-                            <div>
-                              <p className="text-[9px] font-semibold uppercase tracking-wider mb-1.5" style={{ color: "rgba(196,181,253,0.35)" }}>Team Logo</p>
-                              <div className="flex items-center gap-2.5 flex-wrap">
-                                {reg.teamLogoUrl && !failedLogoIds.has(reg.id) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setPreviewImage(reg.teamLogoUrl)}
-                                    className="h-11 w-11 rounded-xl overflow-hidden p-1 shrink-0 active:scale-95 transition-transform"
-                                    style={{ background: "rgba(15,23,42,0.85)", border: "1px solid rgba(139,92,246,0.28)" }}
-                                    title="Preview full logo"
-                                  >
-                                    <img
-                                      src={reg.teamLogoUrl}
-                                      alt={reg.teamName}
-                                      crossOrigin={isRemoteImageUrl(reg.teamLogoUrl) ? "anonymous" : undefined}
-                                      className="h-full w-full object-contain"
-                                      onError={() => setFailedLogoIds(prev => new Set(prev).add(reg.id))}
-                                    />
-                                  </button>
-                                )}
+                            {reg.teamLogoUrl && !failedLogoIds.has(reg.id) && (
+                              <div>
+                                <p className="text-[9px] font-semibold uppercase tracking-wider mb-1.5" style={{ color: "rgba(196,181,253,0.35)" }}>Team Logo</p>
                                 <button
                                   type="button"
-                                  disabled={isUp || uploadingLogoId === reg.id}
-                                  onClick={() => {
-                                    logoTargetRegIdRef.current = reg.id;
-                                    logoInputRef.current?.click();
-                                  }}
-                                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:opacity-40"
-                                  style={{ background: "rgba(139,92,246,0.12)", border: "1px solid rgba(139,92,246,0.28)", color: "#c4b5fd" }}
+                                  onClick={() => setPreviewImage(reg.teamLogoUrl)}
+                                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95"
+                                  style={{ background: "rgba(139,92,246,0.1)", border: "1px solid rgba(139,92,246,0.25)", color: "#c4b5fd" }}
                                 >
-                                  <ImageIcon className="h-3.5 w-3.5" />
-                                  {uploadingLogoId === reg.id ? "Uploading…" : reg.teamLogoUrl ? "Replace Logo" : "Upload Logo"}
+                                  <img
+                                    src={reg.teamLogoUrl}
+                                    alt={reg.teamName}
+                                    crossOrigin={isRemoteImageUrl(reg.teamLogoUrl) ? "anonymous" : undefined}
+                                    className="h-5 w-5 rounded object-contain bg-slate-900"
+                                    onError={() => setFailedLogoIds(prev => new Set(prev).add(reg.id))}
+                                  />
+                                  View Logo
                                 </button>
-                                {reg.teamLogoUrl && (
-                                  <button
-                                    type="button"
-                                    disabled={isUp || uploadingLogoId === reg.id}
-                                    onClick={() => updateRegLogo(reg.id, null)}
-                                    className="px-2.5 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 disabled:opacity-40"
-                                    style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.25)", color: "#f87171" }}
-                                  >
-                                    Remove
-                                  </button>
-                                )}
                               </div>
-                            </div>
+                            )}
                             {reg.utrNumber && (
                               <div>
                                 <p className="text-[9px] font-semibold uppercase tracking-wider mb-1" style={{ color: "rgba(196,181,253,0.35)" }}>UTR Number</p>
