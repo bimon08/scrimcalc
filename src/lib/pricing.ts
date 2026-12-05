@@ -5,7 +5,8 @@ export type BillingCycleId = "1w" | "1m" | "1y";
 /**
  * NOTE (2026 Year-End -> Jan 1, 2027 IST schedule):
  * - During 2026 (now < AUTO_SCAN_STRICT_AT):
- *   - Auto Scan is 50% OFF (₹100 -> ₹50/wk), matching the ₹50 Normal price for a limited time.
+ *   - Weekly Auto Scan is 50% OFF (₹100 -> ₹50/wk), matching the ₹50 Normal price for a limited time.
+ *   - Monthly (₹225) and Yearly (₹2,250) Auto Scan remain at 25% OFF.
  *   - Users on the ₹50 Normal plan also retain complimentary Auto Scan preview access.
  * - Starting Jan 1, 2027 (00:00:00 IST, now >= AUTO_SCAN_STRICT_AT):
  *   - Auto Scan adjusts to 25% OFF (₹100 -> ₹75/wk) and strictly unlocks AI Auto Scan.
@@ -37,8 +38,8 @@ export interface BillingCycleOption {
 
 export const BILLING_CYCLES: readonly BillingCycleOption[] = [
   { id: "1w", label: "1 Week", shortLabel: "1 Week", days: 7 },
-  { id: "1m", label: "1 Month", shortLabel: "1 Month", days: 30, badge: "POPULAR" },
-  { id: "1y", label: "1 Year", shortLabel: "1 Year", days: 365, badge: "2 MO FREE" },
+  { id: "1m", label: "1 Month", shortLabel: "1 Month", days: 30 },
+  { id: "1y", label: "1 Year", shortLabel: "1 Year", days: 365 },
 ];
 
 type PriceEntry = {
@@ -55,16 +56,15 @@ const NORMAL_CYCLE_PRICES: Record<BillingCycleId, PriceEntry> = {
   "1y": { price: "₹1,500", priceNumber: 1500, originalPrice: "₹1,950", discount: "23% OFF", perDay: "₹4/day" },
 };
 
-const AUTO_2026_CYCLE_PRICES: Record<BillingCycleId, PriceEntry> = {
-  "1w": { price: "₹50", priceNumber: 50, originalPrice: "₹100", discount: "50% OFF", perDay: "₹7/day" },
-  "1m": { price: "₹150", priceNumber: 150, originalPrice: "₹300", discount: "50% OFF", perDay: "₹5/day" },
-  "1y": { price: "₹1,500", priceNumber: 1500, originalPrice: "₹3,000", discount: "50% OFF", perDay: "₹4/day" },
-};
-
 const AUTO_2027_CYCLE_PRICES: Record<BillingCycleId, PriceEntry> = {
   "1w": { price: "₹75", priceNumber: 75, originalPrice: "₹100", discount: "25% OFF", perDay: "₹11/day" },
   "1m": { price: "₹225", priceNumber: 225, originalPrice: "₹300", discount: "25% OFF", perDay: "₹7.5/day" },
   "1y": { price: "₹2,250", priceNumber: 2250, originalPrice: "₹3,000", discount: "25% OFF", perDay: "₹6/day" },
+};
+
+const AUTO_2026_CYCLE_PRICES: Record<BillingCycleId, PriceEntry> = {
+  ...AUTO_2027_CYCLE_PRICES,
+  "1w": { price: "₹50", priceNumber: 50, originalPrice: "₹100", discount: "50% OFF", perDay: "₹7/day" },
 };
 
 /** Normalize raw DB/session string to a valid PaidPlanTier (defaults to AUTO for existing subscribers). */
@@ -155,37 +155,29 @@ export function getTierPricingPlans(
   const autoPlan: TierPlanOption = {
     tier: "AUTO",
     name: "Auto Scan",
-    tagline: strict
-      ? "1-tap AI reads screenshots in seconds"
-      : "50% OFF limited deal — same price as Manual!",
+    tagline: "Reads screenshots into points automatically.",
     ...autoPrices,
     recommended: true,
     features: [
-      { label: "AI Screenshot Auto Scan (instant points)", included: true },
-      { label: "Manual Mode (Copy Prompt & Paste JSON)", included: true },
-      { label: "All Tables, Warhead, Fraggers & Slots", included: true },
-      { label: "Share Links, Collaborators & Cloud Sync", included: true },
+      { label: "AI screenshot scan", included: true },
+      { label: "Manual JSON paste", included: true },
+      { label: "Tables, slots & share links", included: true },
     ],
   };
 
   const normalPlan: TierPlanOption = {
     tier: "NORMAL",
     name: "Normal",
-    tagline: strict
-      ? "Manual Mode (Copy Prompt -> Paste JSON)"
-      : "Manual Mode (+ free Auto Scan until Jan 1, 2027)",
+    tagline: "Copy prompt & paste JSON manually.",
     ...normalPrices,
     recommended: false,
     features: [
       {
-        label: strict
-          ? "AI Screenshot Auto Scan"
-          : "AI Auto Scan (free bonus ends Jan 1, 2027)",
+        label: strict ? "AI screenshot scan" : "AI scan preview until Jan 1",
         included: !strict,
       },
-      { label: "Manual Mode (Copy Prompt & Paste JSON)", included: true },
-      { label: "All Tables, Warhead, Fraggers & Slots", included: true },
-      { label: "Share Links, Collaborators & Cloud Sync", included: true },
+      { label: "Manual JSON paste", included: true },
+      { label: "Tables, slots & share links", included: true },
     ],
   };
 

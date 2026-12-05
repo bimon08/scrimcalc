@@ -25,7 +25,7 @@ describe("pricing and plan tier access helpers", () => {
     assert.equal(formatPlanTierLabel("NORMAL"), "Normal");
   });
 
-  it("offers 50% OFF Auto Scan (₹100 -> ₹50) matching Normal price during 2026", () => {
+  it("offers 50% OFF Auto Scan only on weekly (₹100 -> ₹50) while 1m/1y stay 25% OFF during 2026", () => {
     const [autoW, normalW] = getTierPricingPlans("1w", before2027);
     assert.equal(autoW.tier, "AUTO");
     assert.equal(autoW.recommended, true);
@@ -36,10 +36,16 @@ describe("pricing and plan tier access helpers", () => {
     assert.equal(normalW.originalPrice, "₹65");
 
     const [autoM, normalM] = getTierPricingPlans("1m", before2027);
-    assert.equal(autoM.price, "₹150");
+    assert.equal(autoM.price, "₹225");
     assert.equal(autoM.originalPrice, "₹300");
-    assert.equal(autoM.discount, "50% OFF");
+    assert.equal(autoM.discount, "25% OFF");
     assert.equal(normalM.price, "₹150");
+
+    const [autoY, normalY] = getTierPricingPlans("1y", before2027);
+    assert.equal(autoY.price, "₹2,250");
+    assert.equal(autoY.originalPrice, "₹3,000");
+    assert.equal(autoY.discount, "25% OFF");
+    assert.equal(normalY.price, "₹1,500");
   });
 
   it("switches Auto Scan to 25% OFF (₹100 -> ₹75) and Normal at ₹50 starting Jan 1, 2027", () => {
