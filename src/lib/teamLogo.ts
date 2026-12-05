@@ -281,6 +281,83 @@ export function mipmapDownscaleImageElement(
   }
 }
 
+const MIME_TO_EXT: Record<string, string> = {
+  "image/png": "png",
+  "image/x-png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "image/avif": "avif",
+  "image/bmp": "bmp",
+  "image/svg+xml": "svg",
+};
+
+const EXT_TO_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+};
+
+/**
+ * Normalize raw `File.type` or infer a clean `image/*` MIME type from filename
+ * (iOS/Android share sheets and Files pickers sometimes leave `file.type` blank).
+ */
+export function inferImageMimeType(fileName?: string | null, rawType?: string | null): string {
+  const lower = (rawType || "").trim().toLowerCase().split(";")[0];
+  if (lower === "image/jpg") return "image/jpeg";
+  if (lower === "image/x-png") return "image/png";
+  if (lower.startsWith("image/")) return lower;
+
+  const ext = (fileName || "").split(".").pop()?.trim().toLowerCase() || "";
+  return EXT_TO_MIME[ext] ?? "";
+}
+
+/** Resolve file extension safely from MIME type or filename. */
+export function resolveSafeImageExtension(fileName?: string | null, rawType?: string | null): string {
+  const mime = inferImageMimeType(fileName, rawType);
+  if (mime && MIME_TO_EXT[mime]) return MIME_TO_EXT[mime];
+  const ext = (fileName || "").split(".").pop()?.trim().toLowerCase().replace(/[^a-z0-9]/g, "") || "";
+  if (ext in EXT_TO_MIME) return ext === "jpeg" ? "jpg" : ext;
+  return "jpg";
+}
+
+/** Check magic bytes so unreadable or corrupt files fail fast cleanly. */
+export function hasRecognizedImageBytes(header: Uint8Array): boolean {
+  if (header.length < 4) return false;
+  // PNG
+  if (header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47) return true;
+  // JPEG
+  if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) return true;
+  // GIF8
+  if (header[0] === 0x47 && header[1] === 0x49 && header[2] === 0x46 && header[3] === 0x38) return true;
+  // BMP
+  if (header[0] === 0x42 && header[1] === 0x4d) return true;
+  // RIFF....WEBP
+  if (
+    header.length >= 12 &&
+    header[0] === 0x52 && header[1] === 0x49 && header[2] === 0x46 && header[3] === 0x46 &&
+    header[8] === 0x57 && header[9] === 0x45 && header[10] === 0x42 && header[11] === 0x50
+  ) return true;
+  // ISO BMFF container (HEIC / HEIF / AVIF): bytes 4..7 == "ftyp"
+  if (
+    header.length >= 12 &&
+    header[4] === 0x66 && header[5] === 0x74 && header[6] === 0x79 && header[7] === 0x70
+  ) return true;
+  // SVG text signature
+  if (header[0] === 0x3c) return true;
+  return false;
+}
+
 /** Fallback `onError` handler for team logo `<img>` elements. */
 export function handleTeamLogoImgError(e: SyntheticEvent<HTMLImageElement>): void {
   const img = e.currentTarget;
@@ -290,27 +367,107 @@ export function handleTeamLogoImgError(e: SyntheticEvent<HTMLImageElement>): voi
   img.src = DEFAULT_TEAM_LOGO;
 }
 
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("read_failed"));
+    };
+    reader.onerror = () => reject(new Error("read_error"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function decodeImageSource(src: string): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new window.Image();
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("decode_timeout"));
+    }, 6000);
+    el.onload = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(el);
+    };
+    el.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new Error("decode_failed"));
+    };
+    el.src = src;
+  });
+}
+
+async function decodeBlobToImage(blob: Blob): Promise<HTMLImageElement> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    return await decodeImageSource(objectUrl);
+  } catch {
+    // Some iOS in-app WKWebViews fail blob: URLs in <img>; retry with data: URL
+    const dataUrl = await blobToDataUrl(blob);
+    return await decodeImageSource(dataUrl);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function readImageFileIntoMemory(
+  file: File,
+): Promise<{ file: File; mimeType: string } | { error: string }> {
+  const mimeType = inferImageMimeType(file.name, file.type);
+  if (!mimeType) {
+    return { error: "Please choose a valid image file (PNG, JPG, WEBP)" };
+  }
+
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await file.arrayBuffer();
+  } catch {
+    return {
+      error: "Could not read this image from your device. Please take a fresh screenshot and select it again.",
+    };
+  }
+
+  if (!bytes || bytes.byteLength === 0) {
+    return {
+      error: "Selected image was empty (0 bytes). Wait for iCloud download or take a fresh screenshot.",
+    };
+  }
+
+  if (!hasRecognizedImageBytes(new Uint8Array(bytes.slice(0, 16)))) {
+    return {
+      error: "This image file looks corrupted or unsupported. Please take a fresh screenshot and try again.",
+    };
+  }
+
+  const memFile = new File([bytes], file.name || `image.${resolveSafeImageExtension(file.name, mimeType)}`, {
+    type: mimeType,
+  });
+  return { file: memFile, mimeType };
+}
+
 async function renderNormalizedLogoCanvas(
   file: File,
   canvasSize = 512,
 ): Promise<HTMLCanvasElement | null> {
+  const mimeType = inferImageMimeType(file.name, file.type);
   if (
     typeof window === "undefined" ||
-    !file.type.startsWith("image/") ||
-    file.type === "image/gif" ||
-    file.type === "image/svg+xml"
+    !mimeType ||
+    mimeType === "image/gif" ||
+    mimeType === "image/svg+xml"
   ) {
     return null;
   }
 
-  const objectUrl = URL.createObjectURL(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new window.Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("decode_failed"));
-      el.src = objectUrl;
-    });
+    const img = await decodeBlobToImage(file);
 
     const srcW = img.naturalWidth || img.width;
     const srcH = img.naturalHeight || img.height;
@@ -393,8 +550,6 @@ async function renderNormalizedLogoCanvas(
     return outCanvas;
   } catch {
     return null;
-  } finally {
-    URL.revokeObjectURL(objectUrl);
   }
 }
 
@@ -403,17 +558,100 @@ async function renderNormalizedLogoCanvas(
  * square (`512x512` WebP) with uniform margin trimming and bounded aspect clamping.
  */
 export async function optimizeTeamLogoFile(file: File, canvasSize = 512): Promise<File> {
-  const canvas = await renderNormalizedLogoCanvas(file, canvasSize);
-  if (!canvas) return file;
+  const mem = await readImageFileIntoMemory(file);
+  const safeFile = "file" in mem ? mem.file : file;
+  const canvas = await renderNormalizedLogoCanvas(safeFile, canvasSize);
+  if (!canvas) return safeFile;
 
   const mimeType = "image/webp";
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, mimeType, 0.9),
   );
-  if (!blob) return file;
+  if (!blob) return safeFile;
 
-  const baseName = file.name.replace(/\.[^/.]+$/, "") || "team-logo";
+  const baseName = safeFile.name.replace(/\.[^/.]+$/, "") || "team-logo";
   return new File([blob], `${baseName}.webp`, { type: mimeType });
+}
+
+/**
+ * Eagerly materialize a payment screenshot into RAM on selection so iOS Safari / WebView
+ * cannot invalidate its `File` handle if the user switches apps to pay, and transcode
+ * HEIC or oversized (>1.5 MB / >2000px) screenshots into crisp web JPEG under 4.5 MB.
+ */
+export async function preparePaymentProofFile(
+  file: File,
+): Promise<{ file: File | null; error?: string }> {
+  const mem = await readImageFileIntoMemory(file);
+  if ("error" in mem) {
+    return { file: null, error: mem.error };
+  }
+
+  const { file: memFile, mimeType } = mem;
+  if (typeof window === "undefined" || mimeType === "image/gif") {
+    return { file: memFile };
+  }
+
+  const needsWebSafeConversion =
+    mimeType === "image/heic" ||
+    mimeType === "image/heif" ||
+    mimeType === "image/avif" ||
+    mimeType === "image/bmp";
+
+  try {
+    const img = await decodeBlobToImage(memFile);
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) {
+      return {
+        file: null,
+        error: "Could not display this screenshot. Please take a fresh screenshot and try again.",
+      };
+    }
+
+    const maxDim = Math.max(srcW, srcH);
+    const shouldCompress = needsWebSafeConversion || memFile.size > 1.5 * 1024 * 1024 || maxDim > 2000;
+    if (!shouldCompress) {
+      return { file: memFile };
+    }
+
+    const targetMax = 1800;
+    const scale = maxDim > targetMax ? targetMax / maxDim : 1;
+    const outW = Math.max(1, Math.round(srcW * scale));
+    const outH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return { file: memFile };
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, outW, outH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, outW, outH);
+
+    const jpgBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.9),
+    );
+    if (!jpgBlob) return { file: memFile };
+
+    const baseName = memFile.name.replace(/\.[^/.]+$/, "") || "payment-proof";
+    return {
+      file: new File([jpgBlob], `${baseName}.jpg`, { type: "image/jpeg" }),
+    };
+  } catch {
+    if (needsWebSafeConversion) {
+      return {
+        file: null,
+        error: "This iPhone HEIC image could not be opened. Please take a fresh screenshot or switch Camera format to Most Compatible.",
+      };
+    }
+    return {
+      file: null,
+      error: "Could not decode this screenshot. Wait for iCloud download or take a fresh screenshot and upload again.",
+    };
+  }
 }
 
 /**

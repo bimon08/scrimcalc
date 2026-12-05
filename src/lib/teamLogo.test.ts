@@ -6,7 +6,10 @@ import {
   computeSteppedDimensions,
   findTrimmedLogoBounds,
   hasCustomTeamLogo,
+  hasRecognizedImageBytes,
+  inferImageMimeType,
   isRemoteImageUrl,
+  resolveSafeImageExtension,
   resolveTeamLogo,
   shouldUseCoverForAspect,
 } from "./teamLogo";
@@ -101,5 +104,22 @@ describe("teamLogo helpers", () => {
 
     const small = computeSteppedDimensions(64, 64, 96);
     assert.deepEqual(small.steps, []);
+  });
+
+  it("infers mobile image MIME types, extensions, and header signatures safely", () => {
+    assert.equal(inferImageMimeType("IMG_7669.png", ""), "image/png");
+    assert.equal(inferImageMimeType("photo.HEIC", "image/heic"), "image/heic");
+    assert.equal(inferImageMimeType("shot.jpg", "image/jpg"), "image/jpeg");
+    assert.equal(inferImageMimeType("doc.pdf", "application/pdf"), "");
+    assert.equal(resolveSafeImageExtension("shot.PNG", ""), "png");
+    assert.equal(resolveSafeImageExtension("pic", "image/webp"), "webp");
+
+    assert.equal(hasRecognizedImageBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a])), true);
+    assert.equal(hasRecognizedImageBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), true);
+    assert.equal(
+      hasRecognizedImageBytes(new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63])),
+      true,
+    );
+    assert.equal(hasRecognizedImageBytes(new Uint8Array([0x00, 0x01, 0x02, 0x03])), false);
   });
 });

@@ -4,7 +4,12 @@ import { useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
 import { normalizePhoneKey } from "@/lib/phone";
-import { isRemoteImageUrl, optimizeTeamLogoFile } from "@/lib/teamLogo";
+import {
+  inferImageMimeType,
+  isRemoteImageUrl,
+  optimizeTeamLogoFile,
+  preparePaymentProofFile,
+} from "@/lib/teamLogo";
 import {
   DEFAULT_FIELD_CONFIG,
   ExtraPlayer,
@@ -193,7 +198,12 @@ function FileZone({
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const triedDataFallbackRef = useRef(false);
+
   useEffect(() => {
+    setPreviewFailed(false);
+    triedDataFallbackRef.current = false;
     if (!file) {
       setPreview(null);
       return;
@@ -205,16 +215,28 @@ function FileZone({
 
   const handleSelectedFile = async (f: File | undefined) => {
     if (!f) return;
-    if (!f.type.startsWith("image/")) {
+    if (!inferImageMimeType(f.name, f.type)) {
       toast.error("Please choose an image file");
+      if (ref.current) ref.current.value = "";
       return;
     }
     if (f.size > maxMB * 1024 * 1024) {
       toast.error(`Max ${maxMB} MB`);
+      if (ref.current) ref.current.value = "";
       return;
     }
-    const processed = isLogo ? await optimizeTeamLogoFile(f) : f;
-    onFile(processed);
+    if (isLogo) {
+      const processed = await optimizeTeamLogoFile(f);
+      onFile(processed);
+      return;
+    }
+    const prepared = await preparePaymentProofFile(f);
+    if (!prepared.file) {
+      toast.error(prepared.error || "Could not load screenshot. Please try another image.");
+      if (ref.current) ref.current.value = "";
+      return;
+    }
+    onFile(prepared.file);
   };
 
   return (
@@ -240,10 +262,32 @@ function FileZone({
       {file && preview ? (
         <div className="tp-file-preview">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {file.type.startsWith("image/") ? (
-            <img src={preview} alt="" className={`tp-preview-img ${isLogo ? "logo-fit" : ""}`} />
+          {inferImageMimeType(file.name, file.type) && !previewFailed ? (
+            <img
+              src={preview}
+              alt=""
+              className={`tp-preview-img ${isLogo ? "logo-fit" : ""}`}
+              onError={() => {
+                // Retry once via data URL when iOS WKWebView blocks blob: previews
+                if (!triedDataFallbackRef.current) {
+                  triedDataFallbackRef.current = true;
+                  const reader = new FileReader();
+                  reader.onloadend = () => {
+                    if (typeof reader.result === "string") {
+                      setPreview(reader.result);
+                    } else {
+                      setPreviewFailed(true);
+                    }
+                  };
+                  reader.onerror = () => setPreviewFailed(true);
+                  reader.readAsDataURL(file);
+                  return;
+                }
+                setPreviewFailed(true);
+              }}
+            />
           ) : (
-            <div className="tp-file-icon-box">PDF</div>
+            <div className="tp-file-icon-box">IMG</div>
           )}
           <div className="tp-file-meta">
             <span className="tp-file-name">{file.name}</span>
@@ -655,20 +699,38 @@ export default function TournamentRegistrationPage() {
     return hints;
   };
 
-  const uploadFile = async (file: File, folder: string): Promise<string | null> => {
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("folder", folder);
-      const res = await fetch("/api/upload/public", { method: "POST", body: fd });
-      if (res.ok) {
-        const d = await res.json();
-        return d.url;
+  const uploadFile = async (
+    file: File,
+    folder: string,
+  ): Promise<{ url?: string; error?: string }> => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const fd = new FormData();
+        fd.append("file", file, file.name || "image.jpg");
+        fd.append("folder", folder);
+        const res = await fetch("/api/upload/public", { method: "POST", body: fd });
+        if (res.ok) {
+          const d = (await res.json()) as { url?: string };
+          if (d.url) return { url: d.url };
+          return { error: "Upload succeeded without file URL" };
+        }
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        const msg =
+          res.status === 413
+            ? "Image file is too large — please try a smaller screenshot"
+            : errBody.error || `Server error (${res.status})`;
+        if (res.status >= 500 && attempt === 0) continue;
+        console.error("Public upload failed:", res.status, msg);
+        return { error: msg };
+      } catch (err) {
+        if (attempt === 0) continue;
+        console.error("Public upload network/file error:", err);
+        return {
+          error: "Could not upload image — check connection or re-select screenshot",
+        };
       }
-    } catch {
-      /* silent */
     }
-    return null;
+    return { error: "Upload failed" };
   };
 
   const handleSubmit = async () => {
@@ -677,13 +739,13 @@ export default function TournamentRegistrationPage() {
     try {
       let teamLogoUrl: string | null | undefined = existingTeamLogoUrl;
       if (teamLogo) {
-        const url = await uploadFile(teamLogo, `logos/${config.slug}`);
-        if (!url) {
-          toast.error("Failed to upload team logo");
+        const uploaded = await uploadFile(teamLogo, `logos/${config.slug}`);
+        if (!uploaded.url) {
+          toast.error(uploaded.error ? `Failed to upload team logo: ${uploaded.error}` : "Failed to upload team logo");
           setSubmitting(false);
           return;
         }
-        teamLogoUrl = url;
+        teamLogoUrl = uploaded.url;
       }
 
       const cleanedExtra = sanitizeExtraPlayers(extraPlayers);
@@ -691,13 +753,17 @@ export default function TournamentRegistrationPage() {
       if (isEditing && savedReg) {
         let paymentProofUrl: string | null | undefined = isResubmitting ? existingPaymentProofUrl : undefined;
         if (isResubmitting && paymentProof) {
-          const url = await uploadFile(paymentProof, `payments/${config.slug}`);
-          if (!url) {
-            toast.error("Failed to upload payment screenshot");
+          const uploaded = await uploadFile(paymentProof, `payments/${config.slug}`);
+          if (!uploaded.url) {
+            toast.error(
+              uploaded.error
+                ? `Failed to upload payment screenshot: ${uploaded.error}`
+                : "Failed to upload payment screenshot",
+            );
             setSubmitting(false);
             return;
           }
-          paymentProofUrl = url;
+          paymentProofUrl = uploaded.url;
         }
 
         const res = await fetch("/api/tournament-register", {
@@ -763,13 +829,17 @@ export default function TournamentRegistrationPage() {
       // Create new registration
       let paymentProofUrl: string | undefined;
       if (paymentProof) {
-        const url = await uploadFile(paymentProof, `payments/${config.slug}`);
-        if (!url) {
-          toast.error("Failed to upload payment screenshot");
+        const uploaded = await uploadFile(paymentProof, `payments/${config.slug}`);
+        if (!uploaded.url) {
+          toast.error(
+            uploaded.error
+              ? `Failed to upload payment screenshot: ${uploaded.error}`
+              : "Failed to upload payment screenshot",
+          );
           setSubmitting(false);
           return;
         }
-        paymentProofUrl = url;
+        paymentProofUrl = uploaded.url;
       }
 
       const res = await fetch("/api/tournament-register", {
