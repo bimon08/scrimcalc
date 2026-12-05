@@ -72,14 +72,25 @@ export async function GET(req: NextRequest) {
   });
 }
 
-// PATCH /api/tournament-registrations — update registration status & return hydrated tournament
+// PATCH /api/tournament-registrations — update registration status or logo & return hydrated tournament
 export async function PATCH(req: NextRequest) {
   const user = await getUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { id, status } = await req.json();
-  if (!id || !["VERIFIED", "REJECTED", "PENDING"].includes(status)) {
-    return Response.json({ error: "id and valid status required" }, { status: 400 });
+  const body = (await req.json()) as {
+    id?: string;
+    status?: string;
+    teamLogoUrl?: string | null;
+  };
+  const id = typeof body.id === "string" ? body.id.trim() : "";
+  const hasStatus = body.status !== undefined;
+  const hasLogoUpdate = body.teamLogoUrl !== undefined;
+
+  if (!id || (!hasStatus && !hasLogoUpdate)) {
+    return Response.json({ error: "id and status or teamLogoUrl required" }, { status: 400 });
+  }
+  if (hasStatus && !["VERIFIED", "REJECTED", "PENDING"].includes(body.status!)) {
+    return Response.json({ error: "Valid status required" }, { status: 400 });
   }
 
   // Verify ownership through the tournament page
@@ -92,9 +103,18 @@ export async function PATCH(req: NextRequest) {
   if (!reg) return Response.json({ error: "Not found" }, { status: 404 });
   if (reg.tournament.userId !== user.id) return Response.json({ error: "Forbidden" }, { status: 403 });
 
+  const updateData: { status?: string; teamLogoUrl?: string | null } = {};
+  if (hasStatus) updateData.status = body.status;
+  if (hasLogoUpdate) {
+    updateData.teamLogoUrl =
+      typeof body.teamLogoUrl === "string" && body.teamLogoUrl.trim()
+        ? body.teamLogoUrl.trim()
+        : null;
+  }
+
   const updated = await prisma.tournamentRegistration.update({
     where: { id },
-    data: { status },
+    data: updateData,
   });
 
   let tournament = null;

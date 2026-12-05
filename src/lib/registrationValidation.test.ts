@@ -119,4 +119,30 @@ describe("registrationValidation", () => {
     );
     assert.equal(nineDigitsWithSpace.ok, false);
   });
+
+  it("enforces required teamLogo when configured", () => {
+    const fc = normalizeFieldConfig({ teamLogo: "required" });
+    const base = {
+      state: "Assam",
+      teamName: "Team Alpha",
+      iglName: "AlphaIGL",
+      iglId: "5123456789",
+      whatsapp: "9876543210",
+      email: "alpha@example.com",
+      player2Ign: "P2",
+      player2Id: "5111111111",
+      player3Ign: "P3",
+      player3Id: "5222222222",
+      player4Ign: "P4",
+      player4Id: "5333333333",
+      utrNumber: "123456789012",
+    };
+
+    assert.equal(validateRegistrationFields(base, fc, "create").ok, false);
+    assert.equal(
+      validateRegistrationFields({ ...base, teamLogoUrl: "https://cdn.example/logo.webp" }, fc, "create").ok,
+      true,
+    );
+    assert.equal(validateRegistrationFields(base, fc, "edit").ok, false);
+  });
 });

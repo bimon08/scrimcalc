@@ -1,14 +1,16 @@
 "use client";
 import { useState, useRef, useCallback } from "react";
-import { X } from "lucide-react";
-import html2canvas from "html2canvas-pro";
+import { X, Check, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Tournament, StandingRow } from "@/lib/types";
+import { exportCardAsImage } from "@/lib/exportCapture";
 import standingsThemes from "@/lib/standingsThemes";
 import GroupFilterDropdown from "./GroupFilterDropdown";
 import ExportPopover from "./ExportPopover";
 import ThemeCarousel from "./ThemeCarousel";
 import TemplateEditor from "./TemplateEditor";
+import { TeamLogoImg, useShowTeamLogosPreference } from "./TeamLogoImg";
+import { CardBgImage } from "./CardBgImage";
 
 const APP_NAME = "ScrimCalc";
 type Theme = typeof standingsThemes[0];
@@ -28,6 +30,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
   const [activeIdx, setActiveIdx] = useState(0);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [format, setFormat] = useState<Format>("landscape");
+  const [showLogos, toggleShowLogos] = useShowTeamLogosPreference();
 
   const handleActiveIndexChange = (i: number) => { setActiveIdx(i); };
 
@@ -59,12 +62,9 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
   // Logo lookup by teamId
   const logoMap = new Map<string, string>();
   tournament.teams.forEach(t => { if (t.logo) logoMap.set(t.id, t.logo); });
-  const teamLogo = (teamId: string, size: string) => {
-    const logo = logoMap.get(teamId);
-    if (!logo) return null;
-    // Make logo 2.5x font size so it's clearly visible in exported images
-    const logoSize = `${parseFloat(size) * 2.5}px`;
-    return <img src={logo} alt="" style={{ width: logoSize, height: logoSize, borderRadius: "2px", objectFit: "cover" as const, flexShrink: 0 }} />;
+  const teamLogo = (teamId: string | undefined, size: string) => {
+    if (!showLogos) return null;
+    return <TeamLogoImg logo={teamId ? logoMap.get(teamId) : undefined} fontSize={size} />;
   };
   const warheadData = [...filteredStandings].sort((a, b) => b.totalKills - a.totalKills);
 
@@ -101,86 +101,12 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       return;
     }
 
-    // Temporarily make outer container square-cornered so full background bleeds to all 4 edges without white corners
-    const prevRadius = el.style.borderRadius;
-    el.style.borderRadius = "0px";
-    const overlayEls = el.querySelectorAll<HTMLElement>(".absolute.inset-0");
-    const prevOverlayRadii: string[] = [];
-    overlayEls.forEach((o) => {
-      prevOverlayRadii.push(o.style.borderRadius);
-      o.style.borderRadius = "0px";
+    await exportCardAsImage({
+      element: el,
+      fileName: `${tournament.name || "standings"}-${standingsTab}.png`,
+      shareTitle: tournament.name || "Standings",
+      download,
     });
-
-    try {
-      const canvas = await html2canvas(el, {
-        useCORS: true,
-        allowTaint: true,
-        scale: Math.max(2, typeof window !== "undefined" ? window.devicePixelRatio || 2 : 2),
-        backgroundColor: null,
-        logging: false,
-        imageTimeout: 5000,
-      });
-
-      const fileName = `${tournament.name || "standings"}-${standingsTab}.jpg`;
-
-      // 1. Direct download
-      if (download) {
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.95);
-        const a = document.createElement("a");
-        a.download = fileName;
-        a.href = dataUrl;
-        a.click();
-        toast.success("Downloaded!");
-        return;
-      }
-
-      // 2. Web Share API (mobile & supported browsers)
-      const jpegBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.95));
-      if (jpegBlob && typeof navigator !== "undefined" && navigator.share) {
-        const file = new File([jpegBlob], fileName, { type: "image/jpeg" });
-        if (navigator.canShare?.({ files: [file] })) {
-          try {
-            await navigator.share({ files: [file], title: tournament.name || "Standings" });
-            return;
-          } catch (shareErr: unknown) {
-            if ((shareErr as Error).name === "AbortError") return;
-            // Fall through to clipboard or download on share failure
-          }
-        }
-      }
-
-      // 3. Fallback: Copy to clipboard (Browsers require image/png for ClipboardItem)
-      if (typeof navigator !== "undefined" && navigator.clipboard && window.ClipboardItem) {
-        try {
-          const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-          if (pngBlob) {
-            await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
-            toast.success("Image copied to clipboard!");
-            return;
-          }
-        } catch {
-          // Fall through to download
-        }
-      }
-
-      // 4. Fallback: Download file directly
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.95);
-      const a = document.createElement("a");
-      a.download = fileName;
-      a.href = dataUrl;
-      a.click();
-      toast.success("Downloaded image");
-    } catch (err: unknown) {
-      if ((err as Error).name !== "AbortError") {
-        console.error("Capture error:", err);
-        toast.error("Failed to generate image");
-      }
-    } finally {
-      el.style.borderRadius = prevRadius;
-      overlayEls.forEach((o, i) => {
-        o.style.borderRadius = prevOverlayRadii[i] || "";
-      });
-    }
   }, [tournament.name, standingsTab]);
 
   // Helpers
@@ -244,7 +170,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, borderBottom: idx < col.length - 1 ? `1px solid ${t.rowBorder}` : "none", background: `linear-gradient(90deg,${ac}0c 0%,transparent 72%)`, position: "relative", minHeight: 0 }}>
                   <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "2px", background: `${ac}28`, borderRadius: "0 1px 1px 0" }} />
                   <span style={{ width: "16px", textAlign: "center", color: t.rankDefaultText, fontSize: scoreFs, fontWeight: 900, fontFamily: "monospace" }}>{rank}</span>
-                  <span style={{ flex: 1, color: t.cellText, fontSize: fs, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", paddingLeft: "3px", display: "flex", alignItems: "center", gap: "2px" }}>{teamLogo(row.teamId, fs)}{row.teamName.slice(0, 7)}</span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, paddingLeft: "3px", display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.7 }}>{row.matchCount}</span>
@@ -276,7 +202,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, background: t.tableBg, borderRadius: "5px", border: `1px solid ${t.tableBorder}`, minHeight: 0 }}>
                   <span className="inline-flex items-center justify-center font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), borderRadius: "50%", flexShrink: 0, marginRight: "3px" }}>{rank}</span>
-                  <span style={{ flex: 1, color: t.cellText, fontSize: fs, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: "2px" }}>{teamLogo(row.teamId, fs)}{row.teamName.slice(0, 7)}</span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.7 }}>{row.matchCount}</span>
@@ -308,7 +234,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, borderBottom: idx < col.length - 1 ? `1px solid ${t.rowBorder}` : "none", background: t.rowEven, minHeight: 0 }}>
                   <span className="inline-flex items-center justify-center font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), borderRadius: "50%", flexShrink: 0, marginRight: "3px" }}>{rank}</span>
-                  <span style={{ flex: 1, color: t.cellText, fontSize: fs, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: "2px" }}>{teamLogo(row.teamId, fs)}{row.teamName.slice(0, 7)}</span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.7 }}>{row.matchCount}</span>
@@ -340,7 +266,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, borderBottom: idx < col.length - 1 ? `0.5px solid ${t.rowBorder}22` : "none", background: "transparent", minHeight: 0 }}>
                   <span style={{ width: "20px", textAlign: "left", color: t.legendText, fontSize: fs, fontWeight: 900, fontFamily: "monospace" }}>{String(rank).padStart(2, "0")}.</span>
-                  <span style={{ flex: 1, color: t.cellText, fontSize: fs, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: "2px" }}>{teamLogo(row.teamId, fs)}{row.teamName.slice(0, 7)}</span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 500, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.55 }}>{row.matchCount}</span>
@@ -376,7 +302,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
                   {/* Left accent stripe */}
                   <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "3px", background: "transparent" }} />
                   <span className="inline-flex items-center justify-center rounded font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), flexShrink: 0, marginRight: "3px", marginLeft: "5px", position: "relative" }}>{rank}</span>
-                  <span style={{ flex: 1, color: t.cellText, fontSize: fs, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", position: "relative", display: "flex", alignItems: "center", gap: "2px" }}>{teamLogo(row.teamId, fs)}{row.teamName.slice(0, 7)}</span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, position: "relative", display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners), position: "relative" }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", position: "relative" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.7, position: "relative" }}>{row.matchCount}</span>
@@ -408,7 +334,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, borderBottom: idx < col.length - 1 ? `1px solid ${t.rowBorder}` : "none", background: idx % 2 === 0 ? t.rowEven : t.rowOdd, fontFamily: "monospace", minHeight: 0 }}>
                   <span style={{ width: "24px", textAlign: "center", color: t.rankDefaultText, fontSize: fs, fontWeight: 700 }}>[{String(rank).padStart(2, "0")}]</span>
-                  <span style={{ flex: 1, color: t.cellText, fontSize: fs, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: "2px" }}>{teamLogo(row.teamId, fs)}{row.teamName.slice(0, 7)}</span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 600, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, opacity: 0.7 }}>{row.matchCount}</span>
@@ -440,7 +366,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: "0 2px", borderBottom: idx < col.length - 1 ? `1px solid ${t.rowBorder}` : "none", background: idx % 2 === 0 ? t.rowEven : t.rowOdd, minHeight: 0 }}>
                   <span className="inline-flex items-center justify-center rounded font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), flexShrink: 0, marginRight: "3px" }}>{rank}</span>
-                  <span style={{ flex: 1, color: t.cellText, fontSize: fs, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: "2px" }}>{teamLogo(row.teamId, fs)}{row.teamName.slice(0, 7)}</span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontWeight: 700, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontWeight: 600, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontWeight: 600, fontFamily: "monospace", opacity: 0.7 }}>{row.matchCount}</span>
@@ -498,7 +424,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
                       ? <span style={{ width: rankSize, textAlign: "center", color: t.legendText, fontSize: fs, fontWeight: 900, fontFamily: "monospace" }}>{rank}</span>
                       : <span className="inline-flex items-center justify-center rounded font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), flexShrink: 0, marginRight: "2px" }}>{rank}</span>
                     }
-                    <span style={{ flex: 1, color: t.cellText, fontSize: fs, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: "2px" }}>{teamLogo(row.teamId, fs)}{row.teamName}</span>
+                    <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName}</span></span>
                     {!show3cols && <span style={{ width: "13px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: row.chickenDinners > 0 ? "#facc15" : "rgba(255,255,255,0.15)" }}>{row.chickenDinners}</span>}
                     <span style={{ width: "14px", textAlign: "center", color: t.cellText, fontSize: fs, fontWeight: 600, fontFamily: "monospace" }}>{row.placementPoints}</span>
                     {!show3cols && <span style={{ width: "13px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.totalKills}</span>}
@@ -515,16 +441,16 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
 
 
-  const renderList = (t: Theme, data: Array<{ teamName?: string; name?: string; totalKills?: number; kills?: number }>, type: "warhead" | "fraggers") => {
+  const renderList = (t: Theme, data: Array<{ teamId?: string; teamName?: string; name?: string; totalKills?: number; kills?: number }>, type: "warhead" | "fraggers") => {
     const medalStyle = (_r: number) => ({ bg: t.rankDefault, color: t.rankDefaultText });
     const icon = type === "warhead" ? "💀" : "🔫";
     if (t.layout === "minimal") {
-      return <div>{data.map((item, idx) => { const label = type === "warhead" ? item.teamName : item.name; const val = type === "warhead" ? item.totalKills : item.kills; return <div key={label} className="flex items-center" style={{ padding: "5px 8px", borderBottom: `1px solid ${t.rowBorder}20` }}><span style={{ width: "18px", textAlign: "center", color: t.legendText, fontSize: "10px", fontWeight: 900, marginRight: "8px" }}>{idx + 1}</span><span style={{ flex: 1, color: t.cellText, fontSize: "11px", fontWeight: 600 }}>{label}</span><span style={{ color: t.cellText, fontSize: "13px", fontWeight: 900, fontFamily: "monospace" }}>{val}</span></div>; })}</div>;
+      return <div>{data.map((item, idx) => { const label = type === "warhead" ? item.teamName : item.name; const val = type === "warhead" ? item.totalKills : item.kills; return <div key={item.teamId ?? label} className="flex items-center" style={{ padding: "5px 8px", borderBottom: `1px solid ${t.rowBorder}20` }}><span style={{ width: "18px", textAlign: "center", color: t.legendText, fontSize: "10px", fontWeight: 900, marginRight: "8px" }}>{idx + 1}</span><span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: "11px", fontWeight: 600, display: "flex", alignItems: "center", gap: "5px" }}>{type === "warhead" && teamLogo(item.teamId, "10px")}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span></span><span style={{ color: t.cellText, fontSize: "13px", fontWeight: 900, fontFamily: "monospace" }}>{val}</span></div>; })}</div>;
     }
     return (
       <div className="overflow-hidden rounded-xl" style={{ backgroundColor: t.tableBg, border: `1px solid ${t.tableBorder}` }}>
         <div style={{ background: `linear-gradient(90deg,${t.headerBg},transparent)`, padding: "7px 12px", borderBottom: `1px solid ${t.rowBorder}` }}><div style={{ display: "flex", justifyContent: "space-between", fontSize: "8px", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: t.headerText }}><span>Rank · {type === "warhead" ? "Team" : "Player"}</span><span>Kills</span></div></div>
-        {data.map((item, idx) => { const m = medalStyle(idx + 1); const label = type === "warhead" ? item.teamName : item.name; const val = type === "warhead" ? item.totalKills : item.kills; return <div key={label} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 12px", borderBottom: `1px solid ${t.rowBorder}`, background: idx % 2 === 0 ? t.rowEven : t.rowOdd }}><span style={{ background: m.bg, color: m.color, borderRadius: "6px", width: "22px", height: "22px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", fontWeight: 900, flexShrink: 0 }}>{idx + 1}</span><span style={{ flex: 1, color: t.cellText, fontSize: "12px", fontWeight: 700 }}>{label}</span><span style={{ color: t.cellText, fontSize: "14px", fontWeight: 900, fontFamily: "monospace" }}>{val}</span><span style={{ color: t.legendText, fontSize: "9px" }}>{icon}</span></div>; })}
+        {data.map((item, idx) => { const m = medalStyle(idx + 1); const label = type === "warhead" ? item.teamName : item.name; const val = type === "warhead" ? item.totalKills : item.kills; return <div key={item.teamId ?? label} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 12px", borderBottom: `1px solid ${t.rowBorder}`, background: idx % 2 === 0 ? t.rowEven : t.rowOdd }}><span style={{ background: m.bg, color: m.color, borderRadius: "6px", width: "22px", height: "22px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", fontWeight: 900, flexShrink: 0 }}>{idx + 1}</span><span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: "12px", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px" }}>{type === "warhead" && teamLogo(item.teamId, "11px")}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span></span><span style={{ color: t.cellText, fontSize: "14px", fontWeight: 900, fontFamily: "monospace" }}>{val}</span><span style={{ color: t.legendText, fontSize: "9px" }}>{icon}</span></div>; })}
       </div>
     );
   };
@@ -553,7 +479,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
       // ── BANNER: prominent accent top-bar containing title ──
       if (t.layout === "banner") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+          <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col">
             {/* Accent top bar — the defining feature of banner layout */}
@@ -569,7 +496,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
       // ── SPLIT: vertical sidebar title on the left ──
       if (t.layout === "split") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+          <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full" style={{ display: "flex" }}>
             {/* Left sidebar with vertical title */}
@@ -592,7 +520,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
       // ── BOLD: large centered title + accent divider ──
       if (t.layout === "bold") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "24px", background: t.bg, border: `3px solid ${ac}40`, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "24px", background: t.bg, border: `3px solid ${ac}40` }}>
+          <CardBgImage src={t.bgImage} borderRadius="20px" />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "20px" }} />}
           <div className="relative z-10 h-full flex flex-col px-4">
             {/* Large title block */}
@@ -612,7 +541,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
       // ── MINIMAL: floating text, no box, airy layout ──
       if (t.layout === "minimal") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+          <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col" style={{ padding: "14px 14px 10px" }}>
             <div style={{ flexShrink: 0, marginBottom: "8px" }}>
@@ -628,7 +558,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
       // ── ACCENT-BAR: full-card accent gradient tint, pill title ──
       if (t.layout === "accent-bar") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, borderLeft: `6px solid ${ac}`, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, borderLeft: `6px solid ${ac}` }}>
+          <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           {/* Full-card left-to-right accent tint */}
           <div className="absolute inset-0" style={{ background: `linear-gradient(90deg,${ac}20 0%,${ac}06 40%,transparent 100%)` }} />
@@ -647,7 +578,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
       // ── COMPACT: dense terminal — inline title + count ──
       if (t.layout === "compact") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "12px", background: t.bg, border: `1px solid ${ac}25`, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "12px", background: t.bg, border: `1px solid ${ac}25` }}>
+          <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col" style={{ padding: "8px 10px" }}>
             {/* Dense title row */}
@@ -668,7 +600,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
       // ── DEFAULT: standard glass card ──
       return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+          <CardBgImage src={t.bgImage} borderRadius="20px" />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "20px" }} />}
           <div className="relative z-10 px-3 py-3 h-full flex flex-col">
             {renderTitle(t)}
@@ -691,7 +624,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
     // banner landscape: thick left-bar accent header (no side-by-side)
     if (t.layout === "banner") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+        <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col">
           <div style={{ background: `linear-gradient(90deg,${ac}55 0%,${ac}18 65%,transparent 100%)`, borderBottom: `2px solid ${ac}`, borderLeft: `5px solid ${ac}`, padding: "5px 10px", flexShrink: 0 }}>
@@ -706,7 +640,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
     // split landscape: left sidebar with rotated title
     if (t.layout === "split") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+        <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full" style={{ display: "flex" }}>
           <div style={{ width: "22px", flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", padding: "6px 0", background: `${ac}25`, borderRight: `2px solid ${ac}50` }}>
@@ -725,7 +660,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
     // bold landscape: centered title + dividers
     if (t.layout === "bold") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "24px", border: `2px solid ${ac}40`, background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "24px", border: `2px solid ${ac}40`, background: t.bg }}>
+        <CardBgImage src={t.bgImage} borderRadius="20px" />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "20px" }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "6px 12px" }}>
           <div style={{ flexShrink: 0, textAlign: "center", marginBottom: "4px", borderBottom: `1px solid ${ac}50`, paddingBottom: "4px" }}>
@@ -740,7 +676,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
     // minimal landscape: thin underline title, floating data
     if (t.layout === "minimal") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+        <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "8px 12px" }}>
           <div style={{ flexShrink: 0, marginBottom: "5px" }}>
@@ -756,7 +693,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
     // accent-bar landscape: pill title + card tint
     if (t.layout === "accent-bar") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", borderLeft: `5px solid ${ac}`, background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", borderLeft: `5px solid ${ac}`, background: t.bg }}>
+        <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="absolute inset-0" style={{ background: `linear-gradient(90deg,${ac}18 0%,transparent 50%)` }} />
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "7px 10px" }}>
@@ -772,7 +710,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
     // compact landscape: dense terminal header
     if (t.layout === "compact") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "10px", border: `1px solid ${ac}25`, background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}>
+      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "10px", border: `1px solid ${ac}25`, background: t.bg }}>
+        <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "6px 8px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px", flexShrink: 0, borderBottom: `1px solid ${ac}30`, paddingBottom: "4px", fontFamily: "monospace" }}>
@@ -790,7 +729,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
     // default landscape: title + badge side by side
     return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...(t.bgImage ? { backgroundImage: `url(${t.bgImage})`, backgroundSize: "cover", backgroundPosition: "center" } : {}), ...borderDecor }}>
+      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...borderDecor }}>
+        <CardBgImage src={t.bgImage} borderRadius="20px" />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "20px" }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "10px 12px" }}>
           <div className="flex items-center justify-between" style={{ marginBottom: "6px", flexShrink: 0 }}>
@@ -822,6 +762,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
         exportFileName={`${tournament.name || "standings"}-${standingsTab}`}
         format={format}
         onFormatChange={setFormat}
+        showLogos={showLogos}
+        onToggleLogos={toggleShowLogos}
       />
     );
   }
@@ -834,7 +776,23 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
           <p className="text-xs font-bold tracking-widest text-white/30">STANDINGS</p>
           {tournament.splitEnabled && <GroupFilterDropdown value={groupFilter} onChange={setGroupFilter} groupCount={tournament.groupCount ?? 2} showFinal={tournament.teams.some(t => t.group === "final")} />}
         </div>
-        <ExportPopover onShare={() => capture(false)} onDownload={() => capture(true)} format={format} onFormatChange={setFormat} />
+        <ExportPopover onShare={() => capture(false)} onDownload={() => capture(true)} format={format} onFormatChange={setFormat}>
+          <button
+            type="button"
+            onClick={toggleShowLogos}
+            className="w-full flex items-center justify-between px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10 transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <ImageIcon className="h-3.5 w-3.5" />
+              Team logos
+            </span>
+            <span className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${
+              showLogos ? "bg-amber-500 border-amber-500" : "border-white/30"
+            }`}>
+              {showLogos && <Check className="h-3 w-3 text-black" strokeWidth={3} />}
+            </span>
+          </button>
+        </ExportPopover>
       </div>
       <ThemeCarousel renderCard={carouselRenderCard} onActiveIndexChange={handleActiveIndexChange} />
     </div>

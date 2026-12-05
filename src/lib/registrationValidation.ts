@@ -230,6 +230,7 @@ export function sanitizeExtraPlayers(raw: unknown): ExtraPlayer[] {
 export interface RegistrationPayloadInput {
   state?: string | null;
   teamName?: string | null;
+  teamLogoUrl?: string | null;
   iglName?: string | null;
   iglId?: string | null;
   whatsapp?: string | null;
@@ -263,6 +264,9 @@ export function validateRegistrationFields(
   }
   if (isFieldRequired(fc, "teamName") && teamName.length < 2) {
     return { ok: false, error: "Team name must be at least 2 characters" };
+  }
+  if (isFieldRequired(fc, "teamLogo") && !cleanStr(input.teamLogoUrl)) {
+    return { ok: false, error: "Team logo is required" };
   }
   if (isFieldRequired(fc, "state") && !cleanStr(input.state)) {
     return { ok: false, error: "State is required" };

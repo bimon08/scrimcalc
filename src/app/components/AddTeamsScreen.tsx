@@ -4,6 +4,7 @@ import { X, ImageIcon, HelpCircle, UserPlus, Phone, Plus, Clipboard, Users, Trop
 import { toast } from "sonner";
 import { Tournament, Team } from "@/lib/types";
 import { normalizePhoneKey } from "@/lib/phone";
+import { isRemoteImageUrl } from "@/lib/teamLogo";
 import type { PastTeam } from "@/lib/storage";
 
 interface AddForm { name: string; tags: string; phone: string; }
@@ -313,8 +314,13 @@ export default function AddTeamsScreen({
                   }}
                 >
                   {team.logo ? (
-                    <div className="h-9 w-9 rounded-xl shrink-0 overflow-hidden" style={{ border: "1px solid rgba(124,58,237,0.25)" }}>
-                      <img src={team.logo} alt={team.name} className="h-full w-full object-cover" />
+                    <div className="h-9 w-9 rounded-xl shrink-0 overflow-hidden p-0.5 flex items-center justify-center" style={{ background: "rgba(15,23,42,0.8)", border: "1px solid rgba(124,58,237,0.25)" }}>
+                      <img
+                        src={team.logo}
+                        alt={team.name}
+                        crossOrigin={isRemoteImageUrl(team.logo) ? "anonymous" : undefined}
+                        className="h-full w-full object-contain"
+                      />
                     </div>
                   ) : (
                     <div className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 text-white text-xs font-bold"

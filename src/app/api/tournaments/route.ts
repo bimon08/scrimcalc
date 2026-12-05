@@ -86,8 +86,8 @@ export async function PUT(req: Request) {
             });
             return;
           }
-          // Both exist — incoming wins, stored fills gaps
-          mergedTeams.push({
+          // Both exist — incoming wins, stored fills gaps (except explicitly edited logo removal)
+          const mergedTeam: Team = {
             ...sto,
             ...inc,
             phone: inc.phone || sto.phone || undefined,
@@ -95,7 +95,12 @@ export async function PUT(req: Request) {
             ...(inc.registrationId || sto.registrationId
               ? { registrationId: inc.registrationId ?? sto.registrationId }
               : {}),
-          });
+          };
+          if (incEdited) {
+            if (inc.logo) mergedTeam.logo = inc.logo;
+            else delete mergedTeam.logo;
+          }
+          mergedTeams.push(mergedTeam);
         });
         mergedData = storedIsNewer
           ? { ...incoming, ...storedHydrated, teams: mergedTeams }

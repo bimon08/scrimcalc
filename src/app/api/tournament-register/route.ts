@@ -242,8 +242,10 @@ export async function PATCH(req: NextRequest) {
     const fc = normalizeFieldConfig(
       existing.tournament.fieldConfig as Record<string, string> | null,
     );
+    const effectiveLogoUrlForCheck =
+      body.teamLogoUrl === undefined ? existing.teamLogoUrl : (body.teamLogoUrl as string | null);
     const check = validateRegistrationFields(
-      body,
+      { ...body, teamLogoUrl: effectiveLogoUrlForCheck },
       fc,
       isResubmit ? "create" : "edit",
     );

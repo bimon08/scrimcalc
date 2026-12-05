@@ -604,6 +604,13 @@ body:has(.tp-page) nav.fixed {
   border: 1px solid rgba(var(--tc-rgb, 236,72,153), 0.1);
 }
 
+.tp-preview-img.logo-fit {
+  width: 48px; height: 48px;
+  object-fit: contain;
+  background: #0f172a;
+  padding: 3px;
+}
+
 .tp-file-icon-box {
   width: 42px; height: 42px;
   display: flex; align-items: center; justify-content: center;
@@ -858,6 +865,22 @@ body:has(.tp-page) nav.fixed {
   font-size: 24px;
   display: flex; align-items: center; justify-content: center;
   margin: 0 auto 16px;
+}
+
+.tp-success-logo {
+  width: 64px; height: 64px;
+  border-radius: 16px;
+  background: #0f172a;
+  border: 2px solid rgba(var(--tc-rgb, 236,72,153), 0.25);
+  padding: 5px;
+  display: flex; align-items: center; justify-content: center;
+  margin: 0 auto 14px;
+  overflow: hidden;
+}
+
+.tp-success-logo img {
+  width: 100%; height: 100%;
+  object-fit: contain;
 }
 
 .tp-success-card h1 {

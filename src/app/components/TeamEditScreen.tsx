@@ -2,6 +2,7 @@
 import React, { useEffect, useRef } from "react";
 import { ChevronDown, Save, Trash2, Pencil, Phone, Tag, TrendingUp, X, BarChart2, Trophy, Hash, ListOrdered, UserPlus, Plus, Minus, ImageIcon, Camera } from "lucide-react";
 import { Team, Tournament } from "@/lib/types";
+import { isRemoteImageUrl, renderNormalizedLogoDataUrl } from "@/lib/teamLogo";
 
 interface EditForm { name: string; tags: string; players: string; phone: string; logo: string; }
 
@@ -50,31 +51,14 @@ export default function TeamEditScreen({
     setEditingPlayerIdx(null);
   };
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new window.Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const MAX = 256;
-        let w = img.width, h = img.height;
-        if (w > MAX || h > MAX) {
-          if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
-          else { w = Math.round(w * MAX / h); h = MAX; }
-        }
-        canvas.width = w; canvas.height = h;
-        const ctx = canvas.getContext("2d")!;
-        ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL("image/webp", 0.8);
-        setEditTeamForm((f) => ({ ...f, logo: dataUrl }));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
     e.target.value = "";
+    if (!file || !file.type.startsWith("image/")) return;
+    const normalized = await renderNormalizedLogoDataUrl(file, 256);
+    if (normalized) {
+      setEditTeamForm((f) => ({ ...f, logo: normalized }));
+    }
   };
 
   const removeLogo = () => {
@@ -131,7 +115,12 @@ export default function TeamEditScreen({
         >
           {displayLogo ? (
             <>
-              <img src={displayLogo} alt="Team logo" className="h-full w-full object-cover" />
+              <img
+                src={displayLogo}
+                alt="Team logo"
+                crossOrigin={isRemoteImageUrl(displayLogo) ? "anonymous" : undefined}
+                className="h-full w-full object-contain p-1"
+              />
               <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity">
                 <Camera className="h-5 w-5 text-white" />
               </div>

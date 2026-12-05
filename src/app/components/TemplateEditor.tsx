@@ -10,9 +10,11 @@ import {
   X,
   Plus,
 } from "lucide-react";
-import html2canvas from "html2canvas-pro";
 import { toast } from "sonner";
+import { exportCardAsImage } from "@/lib/exportCapture";
+import { isRemoteImageUrl } from "@/lib/teamLogo";
 import standingsThemes from "@/lib/standingsThemes";
+import { LogoTogglePill } from "./TeamLogoImg";
 
 type Theme = (typeof standingsThemes)[0];
 type Format = "square" | "landscape";
@@ -89,6 +91,8 @@ interface TemplateEditorProps {
   exportFileName: string;
   format: Format;
   onFormatChange: (f: Format) => void;
+  showLogos?: boolean;
+  onToggleLogos?: () => void;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════ */
@@ -100,6 +104,8 @@ export default function TemplateEditor({
   exportFileName,
   format,
   onFormatChange,
+  showLogos,
+  onToggleLogos,
 }: TemplateEditorProps) {
   const captureRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -147,59 +153,18 @@ export default function TemplateEditor({
       const el = captureRef.current;
       if (!el) { toast.error("Card not ready"); return; }
 
-      // Hide selection UI during capture
       const prev = selectedLogoId;
       setSelectedLogoId(null);
       await new Promise((r) => setTimeout(r, 60));
 
-      const prevRadius = el.style.borderRadius;
-      el.style.borderRadius = "0px";
-      const overlays = el.querySelectorAll<HTMLElement>(".absolute.inset-0");
-      const prevOverlays = [...overlays].map((o) => o.style.borderRadius);
-      overlays.forEach((o) => { o.style.borderRadius = "0px"; });
-
       try {
-        const canvas = await html2canvas(el, {
-          useCORS: true,
-          allowTaint: true,
-          scale: Math.max(2, window.devicePixelRatio || 2),
-          backgroundColor: null,
-          logging: false,
-          imageTimeout: 5000,
+        await exportCardAsImage({
+          element: el,
+          fileName: `${exportFileName}.png`,
+          shareTitle: exportFileName,
+          download,
         });
-
-        const fileName = `${exportFileName}.jpg`;
-
-        if (download) {
-          const url = canvas.toDataURL("image/jpeg", 0.95);
-          const a = document.createElement("a");
-          a.download = fileName; a.href = url; a.click();
-          toast.success("Downloaded!"); return;
-        }
-
-        const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.95));
-        if (blob && navigator.share) {
-          const file = new File([blob], fileName, { type: "image/jpeg" });
-          if (navigator.canShare?.({ files: [file] })) {
-            try { await navigator.share({ files: [file], title: exportFileName }); return; }
-            catch (e: unknown) { if ((e as Error).name === "AbortError") return; }
-          }
-        }
-        if (navigator.clipboard && window.ClipboardItem) {
-          try {
-            const png = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
-            if (png) { await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]); toast.success("Copied to clipboard!"); return; }
-          } catch { /* fall through */ }
-        }
-        const url = canvas.toDataURL("image/jpeg", 0.95);
-        const a = document.createElement("a");
-        a.download = fileName; a.href = url; a.click();
-        toast.success("Downloaded image");
-      } catch (err: unknown) {
-        if ((err as Error).name !== "AbortError") { console.error(err); toast.error("Failed to generate image"); }
       } finally {
-        el.style.borderRadius = prevRadius;
-        overlays.forEach((o, i) => { o.style.borderRadius = prevOverlays[i] || ""; });
         setSelectedLogoId(prev);
       }
     },
@@ -354,6 +319,9 @@ export default function TemplateEditor({
 
         {/* Share / Download */}
         <div className="flex items-center gap-1.5">
+          {showLogos !== undefined && onToggleLogos && (
+            <LogoTogglePill showLogos={showLogos} onToggle={onToggleLogos} />
+          )}
           <button
             onClick={() => capture(false)}
             className="p-2 rounded-xl bg-white/5 border border-white/10 text-white/60 hover:text-white transition-all active:scale-95"
@@ -415,6 +383,7 @@ export default function TemplateEditor({
                   <img
                     src={logo.src}
                     alt=""
+                    crossOrigin={isRemoteImageUrl(logo.src) ? "anonymous" : undefined}
                     draggable={false}
                     style={{
                       width: "100%",

@@ -4,6 +4,7 @@ import { X, Check, XCircle, Clock, MessageCircle, Copy, ChevronDown, ChevronUp, 
 import { toast } from "sonner";
 import { authFetch } from "@/lib/authFetch";
 import { toWhatsAppNumber } from "@/lib/phone";
+import { isRemoteImageUrl } from "@/lib/teamLogo";
 
 interface Registration {
   id: string;
@@ -48,6 +49,7 @@ export default function RegistrationsOverlay({ tournamentId, tournamentName, onC
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [updating, setUpdating] = useState<Set<string>>(new Set());
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [failedLogoIds, setFailedLogoIds] = useState<Set<string>>(new Set());
 
   const fetchData = async () => {
     try {
@@ -167,9 +169,21 @@ export default function RegistrationsOverlay({ tournamentId, tournamentName, onC
                     onClick={() => setExpandedId(isExpanded ? null : reg.id)}
                     className="w-full flex items-center gap-3 p-3.5 text-left"
                   >
-                    <div className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 text-xs font-black" style={{ background: sc.bg, color: sc.text }}>
-                      {reg.teamName.slice(0, 2).toUpperCase()}
-                    </div>
+                    {reg.teamLogoUrl && !failedLogoIds.has(reg.id) ? (
+                      <div className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 overflow-hidden p-0.5" style={{ background: "rgba(15,23,42,0.85)", border: `1px solid ${sc.border}` }}>
+                        <img
+                          src={reg.teamLogoUrl}
+                          alt={reg.teamName}
+                          crossOrigin={isRemoteImageUrl(reg.teamLogoUrl) ? "anonymous" : undefined}
+                          className="h-full w-full object-contain"
+                          onError={() => setFailedLogoIds(prev => new Set(prev).add(reg.id))}
+                        />
+                      </div>
+                    ) : (
+                      <div className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 text-xs font-black" style={{ background: sc.bg, color: sc.text }}>
+                        {reg.teamName.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-bold text-white truncate">{reg.teamName}</p>
                       <p className="text-[11px] mt-0.5" style={{ color: "rgba(196,181,253,0.5)" }}>
@@ -235,6 +249,26 @@ export default function RegistrationsOverlay({ tournamentId, tournamentName, onC
                                 </div>
                               ))}
                             </div>
+                          </div>
+                        )}
+
+                        {/* Team Logo */}
+                        {reg.teamLogoUrl && (
+                          <div>
+                            <p className="text-[9px] font-semibold uppercase tracking-wider mb-1" style={{ color: "rgba(196,181,253,0.35)" }}>Team Logo</p>
+                            <button
+                              onClick={() => setPreviewImage(reg.teamLogoUrl)}
+                              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95"
+                              style={{ background: "rgba(139,92,246,0.1)", border: "1px solid rgba(139,92,246,0.25)", color: "#c4b5fd" }}
+                            >
+                              <img
+                                src={reg.teamLogoUrl}
+                                alt={reg.teamName}
+                                crossOrigin={isRemoteImageUrl(reg.teamLogoUrl) ? "anonymous" : undefined}
+                                className="h-5 w-5 rounded object-contain bg-slate-900"
+                              />
+                              View Logo
+                            </button>
                           </div>
                         )}
 
@@ -341,7 +375,7 @@ export default function RegistrationsOverlay({ tournamentId, tournamentName, onC
           <button className="absolute top-5 right-5 p-2 rounded-full" style={{ background: "rgba(255,255,255,0.1)", color: "white" }}>
             <X className="h-5 w-5" />
           </button>
-          <img src={previewImage} alt="Payment proof" className="max-w-full max-h-[80vh] rounded-2xl object-contain" />
+          <img src={previewImage} alt="Preview" className="max-w-full max-h-[80vh] rounded-2xl object-contain" />
         </div>
       )}
     </div>

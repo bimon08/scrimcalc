@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
 import { normalizePhoneKey } from "@/lib/phone";
+import { isRemoteImageUrl, optimizeTeamLogoFile } from "@/lib/teamLogo";
 import {
   DEFAULT_FIELD_CONFIG,
   ExtraPlayer,
@@ -176,6 +177,7 @@ function FileZone({
   existingLabel = "Saved file",
   onClearExisting,
   maxMB = 10,
+  isLogo = false,
 }: {
   id: string;
   label: string;
@@ -187,6 +189,7 @@ function FileZone({
   existingLabel?: string;
   onClearExisting?: () => void;
   maxMB?: number;
+  isLogo?: boolean;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -200,6 +203,20 @@ function FileZone({
     return () => URL.revokeObjectURL(u);
   }, [file]);
 
+  const handleSelectedFile = async (f: File | undefined) => {
+    if (!f) return;
+    if (!f.type.startsWith("image/")) {
+      toast.error("Please choose an image file");
+      return;
+    }
+    if (f.size > maxMB * 1024 * 1024) {
+      toast.error(`Max ${maxMB} MB`);
+      return;
+    }
+    const processed = isLogo ? await optimizeTeamLogoFile(f) : f;
+    onFile(processed);
+  };
+
   return (
     <div
       className={`tp-drop-zone ${file || existingUrl ? "has-file" : ""}`}
@@ -207,9 +224,7 @@ function FileZone({
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        const f = e.dataTransfer.files[0];
-        if (f && f.size <= maxMB * 1024 * 1024) onFile(f);
-        else toast.error(`Max ${maxMB} MB`);
+        void handleSelectedFile(e.dataTransfer.files[0]);
       }}
     >
       <input
@@ -219,22 +234,24 @@ function FileZone({
         accept={accept}
         className="sr-only"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f && f.size <= maxMB * 1024 * 1024) onFile(f);
-          else if (f) toast.error(`Max ${maxMB} MB`);
+          void handleSelectedFile(e.target.files?.[0]);
         }}
       />
       {file && preview ? (
         <div className="tp-file-preview">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {file.type.startsWith("image/") ? (
-            <img src={preview} alt="" className="tp-preview-img" />
+            <img src={preview} alt="" className={`tp-preview-img ${isLogo ? "logo-fit" : ""}`} />
           ) : (
             <div className="tp-file-icon-box">PDF</div>
           )}
           <div className="tp-file-meta">
             <span className="tp-file-name">{file.name}</span>
-            <span className="tp-file-size">{(file.size / 1024 / 1024).toFixed(1)} MB</span>
+            <span className="tp-file-size">
+              {file.size < 1024 * 1024
+                ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+                : `${(file.size / 1024 / 1024).toFixed(1)} MB`}
+            </span>
           </div>
           <button
             type="button"
@@ -251,7 +268,12 @@ function FileZone({
       ) : existingUrl ? (
         <div className="tp-file-preview">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={existingUrl} alt={existingLabel} className="tp-preview-img" />
+          <img
+            src={existingUrl}
+            alt={existingLabel}
+            crossOrigin={isRemoteImageUrl(existingUrl) ? "anonymous" : undefined}
+            className={`tp-preview-img ${isLogo ? "logo-fit" : ""}`}
+          />
           <div className="tp-file-meta">
             <span className="tp-file-name">{existingLabel}</span>
             <span className="tp-file-size">Tap to replace</span>
@@ -328,6 +350,7 @@ function isStepCompleteForValues(
   vals: {
     state: string;
     teamName: string;
+    hasTeamLogo: boolean;
     iglName: string;
     iglId: string;
     whatsapp: string;
@@ -345,7 +368,11 @@ function isStepCompleteForValues(
 ): boolean {
   switch (stepKey) {
     case "team":
-      return (!req(fc, "state") || vals.state !== "") && (!req(fc, "teamName") || vals.teamName.trim().length >= 2);
+      return (
+        (!req(fc, "state") || vals.state !== "") &&
+        (!req(fc, "teamName") || vals.teamName.trim().length >= 2) &&
+        (!req(fc, "teamLogo") || vals.hasTeamLogo)
+      );
     case "igl":
       return (
         (!req(fc, "iglName") || vals.iglName.trim() !== "") &&
@@ -536,6 +563,7 @@ export default function TournamentRegistrationPage() {
         const valsForStepCheck = {
           state: matchedState,
           teamName: hydratedValues.teamName,
+          hasTeamLogo: Boolean(hydratedValues.teamLogoUrl),
           iglName: hydratedValues.iglName,
           iglId: hydratedValues.iglId,
           whatsapp: hydratedValues.whatsapp,
@@ -577,12 +605,14 @@ export default function TournamentRegistrationPage() {
   const activeSteps = getActiveStepDefs(fc, isEditing && !isResubmitting);
   const activeStepLabels = activeSteps.map((s) => s.label);
   const activeStepKey = activeSteps[step]?.key ?? activeSteps[0]?.key ?? "team";
+  const hasTeamLogo = teamLogo !== null || Boolean(existingTeamLogoUrl);
   const hasPaymentProof = paymentProof !== null || (isResubmitting && Boolean(existingPaymentProofUrl));
 
   const canNextForStep = (): boolean =>
     isStepCompleteForValues(activeStepKey, fc, {
       state,
       teamName,
+      hasTeamLogo,
       iglName,
       iglId,
       whatsapp,
@@ -604,6 +634,7 @@ export default function TournamentRegistrationPage() {
       case "team":
         if (req(fc, "state") && state === "") hints.push("Select your state");
         if (req(fc, "teamName") && teamName.trim().length < 2) hints.push("Enter team name (min 2 chars)");
+        if (req(fc, "teamLogo") && !hasTeamLogo) hints.push("Upload team logo");
         break;
       case "igl":
         if (req(fc, "iglName") && iglName.trim() === "") hints.push("Enter in-game name");
@@ -647,7 +678,12 @@ export default function TournamentRegistrationPage() {
       let teamLogoUrl: string | null | undefined = existingTeamLogoUrl;
       if (teamLogo) {
         const url = await uploadFile(teamLogo, `logos/${config.slug}`);
-        if (url) teamLogoUrl = url;
+        if (!url) {
+          toast.error("Failed to upload team logo");
+          setSubmitting(false);
+          return;
+        }
+        teamLogoUrl = url;
       }
 
       const cleanedExtra = sanitizeExtraPlayers(extraPlayers);
@@ -802,6 +838,7 @@ export default function TournamentRegistrationPage() {
         !isStepCompleteForValues(s.key, fc, {
           state: chosenState,
           teamName,
+          hasTeamLogo,
           iglName,
           iglId,
           whatsapp,
@@ -935,7 +972,18 @@ export default function TournamentRegistrationPage() {
         <Particles style={config.particleStyle} color={config.themeColor} />
         <div className="tp-center">
           <div className="tp-success-card">
-            <div className="tp-success-icon">{statusUpper === "REJECTED" ? "!" : "✓"}</div>
+            {savedReg.teamLogoUrl ? (
+              <div className="tp-success-logo">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={savedReg.teamLogoUrl}
+                  alt={savedReg.teamName}
+                  crossOrigin={isRemoteImageUrl(savedReg.teamLogoUrl) ? "anonymous" : undefined}
+                />
+              </div>
+            ) : (
+              <div className="tp-success-icon">{statusUpper === "REJECTED" ? "!" : "✓"}</div>
+            )}
             <h1>
               {statusUpper === "VERIFIED"
                 ? "Registration Verified!"
@@ -1243,14 +1291,15 @@ export default function TournamentRegistrationPage() {
                     <FileZone
                       id="tl"
                       label="Upload logo"
-                      hint="PNG, JPG · max 100 MB"
+                      hint="PNG, JPG, WEBP · auto-optimized (max 10 MB)"
                       accept="image/*"
                       file={teamLogo}
                       onFile={setTeamLogo}
                       existingUrl={existingTeamLogoUrl}
                       existingLabel="Saved team logo"
                       onClearExisting={() => setExistingTeamLogoUrl(null)}
-                      maxMB={100}
+                      maxMB={10}
+                      isLogo
                     />
                   </div>
                 )}
