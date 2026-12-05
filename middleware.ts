@@ -13,6 +13,8 @@ const PUBLIC_PATHS = [
   "/api/share",
   "/api/tournament-pages",
   "/api/tournament-register",
+  "/api/upload/public",
+  "/api/image-proxy",
 ];
 
 export function middleware(req: NextRequest) {
