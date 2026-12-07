@@ -379,6 +379,7 @@ async function callGeminiWithFailover(opts: {
     allowMultiPass: boolean;
     markFallbackUi: boolean;
     onKeyTried?: (keyIndex: number) => void;
+    onPrimaryPivot?: () => void;
   }): Promise<GeminiCallResult> => {
     const {
       laneModels,
@@ -389,6 +390,7 @@ async function callGeminiWithFailover(opts: {
       allowMultiPass,
       markFallbackUi,
       onKeyTried,
+      onPrimaryPivot,
     } = laneOpts;
 
     for (let recoveryPass = 0; recoveryPass < (allowMultiPass && allowRecoveryPass ? 2 : 1); recoveryPass++) {
@@ -743,6 +745,7 @@ async function callGeminiWithFailover(opts: {
                 if (shouldRetryPrimaryAnotherKey) {
                   modelIdx--;
                   sawTransient = true;
+                  onPrimaryPivot?.();
                   break;
                 }
 
@@ -754,6 +757,7 @@ async function callGeminiWithFailover(opts: {
                   !preferSingleSweepOnOverload
                 ) {
                   primaryOverloadRetryUsed = true;
+                  onPrimaryPivot?.();
                   await new Promise((r) => setTimeout(r, 700));
                   if (globalWon || laneSignal.aborted) {
                     throw new Error("LANE_ABORTED");
@@ -977,19 +981,8 @@ async function callGeminiWithFailover(opts: {
             resolve(res);
           };
 
-          const primaryPromise = executeModelList({
-            laneModels: [primaryModel],
-            keyOffset: startKeyOffset,
-            laneSignal: primaryCtrl.signal,
-            fallbackTimeoutCapMs: Math.min(timeoutMs, 50_000),
-            maxLaneKeyRounds: 1,
-            allowMultiPass: false,
-            markFallbackUi: false,
-            onKeyTried: (ki) => {
-              primaryAttemptKeyIndex = ki;
-            },
-          });
-
+          let hedgeTimerId: number | undefined;
+          let backupCtrlStarted = false;
           const attachBackupHandlers = (p: Promise<GeminiCallResult>) => {
             p.then(
               (res) => finishWin(res, "backup"),
@@ -1007,10 +1000,31 @@ async function callGeminiWithFailover(opts: {
             );
           };
 
-          hedgeTimerId = window.setTimeout(() => {
-            if (globalWon || primaryDone) return;
-            attachBackupHandlers(ensureBackupStarted(true));
-          }, hedgeAfterMs);
+          const scheduleHedgeTimer = () => {
+            if (globalWon || primaryDone || backupCtrlStarted) return;
+            if (hedgeTimerId !== undefined) window.clearTimeout(hedgeTimerId);
+            hedgeTimerId = window.setTimeout(() => {
+              if (globalWon || primaryDone || backupCtrlStarted) return;
+              backupCtrlStarted = true;
+              attachBackupHandlers(ensureBackupStarted(true));
+            }, hedgeAfterMs);
+          };
+
+          const primaryPromise = executeModelList({
+            laneModels: [primaryModel],
+            keyOffset: startKeyOffset,
+            laneSignal: primaryCtrl.signal,
+            fallbackTimeoutCapMs: Math.min(timeoutMs, 50_000),
+            maxLaneKeyRounds: 1,
+            allowMultiPass: false,
+            markFallbackUi: false,
+            onKeyTried: (ki) => {
+              primaryAttemptKeyIndex = ki;
+            },
+            onPrimaryPivot: scheduleHedgeTimer,
+          });
+
+          scheduleHedgeTimer();
 
           primaryPromise.then(
             (res) => finishWin(res, "primary"),
@@ -1026,6 +1040,7 @@ async function callGeminiWithFailover(opts: {
                 return;
               }
               if (!backupStarted) {
+                backupCtrlStarted = true;
                 attachBackupHandlers(ensureBackupStarted(false));
               } else if (backupDone) {
                 reject(err);

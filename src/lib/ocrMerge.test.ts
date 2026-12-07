@@ -573,6 +573,7 @@ describe("ocrMerge", () => {
       { id: "t1", name: "Tactical sports", players: ["Ninja Sumit", "TAC sharping"] },
       { id: "t2", name: "Lmb", players: ["FINAL BOSS", "Mxduh"] },
       { id: "t3", name: "DIVINE ESPORTS", players: ["DExGHOUL"] },
+      { id: "t4", name: "4DE", players: ["I’D WIN"] },
     ];
 
     const m1: RawGeminiOutput = {
@@ -593,6 +594,11 @@ describe("ocrMerge", () => {
           players: ["DExGHOUL15"],
           matches: [{ match: 1, position: 3, playerKills: { DExGHOUL15: 4 } }],
         },
+        {
+          group: "4DE",
+          players: ["I'D WIN"],
+          matches: [{ match: 1, position: 4, playerKills: { "I'D WIN": 2 } }],
+        },
       ],
     };
 
@@ -609,6 +615,11 @@ describe("ocrMerge", () => {
           players: ["DExGHOULIS"],
           matches: [{ match: 1, position: 4, playerKills: { DExGHOULIS: 2 } }],
         },
+        {
+          group: "4DE",
+          players: ["I'D W1N"],
+          matches: [{ match: 1, position: 5, playerKills: { "I'D W1N": 1 } }],
+        },
       ],
     };
 
@@ -624,6 +635,11 @@ describe("ocrMerge", () => {
           group: "DIVINE ESPORTS",
           players: ["DExGHOUL15"],
           matches: [{ match: 1, position: 5, playerKills: { DExGHOUL15: 1 } }],
+        },
+        {
+          group: "4DE",
+          players: ["I'D WIN"],
+          matches: [{ match: 1, position: 6, playerKills: { "I'D WIN": 0 } }],
         },
       ],
     };
@@ -643,5 +659,102 @@ describe("ocrMerge", () => {
       { DExGHOUL15: 2 },
       { DExGHOUL15: 1 },
     ]);
+
+    const fourDe = merged.groups.find((g) => g.group === "4DE");
+    assert.equal(fourDe?.players.length, 1);
+    assert.deepEqual(fourDe?.matches.map((m) => m.playerKills), [
+      { "I'D WIN": 2 },
+      { "I'D WIN": 1 },
+      { "I'D WIN": 0 },
+    ]);
+  });
+
+  it("unifies cross-match player splits even when noisy duplicate variants exist in registered rosters", () => {
+    const noisyRoster: Team[] = [
+      { id: "r1", name: "4DE", players: ["I’D WIN", "I'D W1N"] },
+      { id: "r2", name: "Team Kakashi", players: ["Yourstepdad"] },
+      { id: "r3", name: "NONGSHIM", players: ["KynditxTmoh", "Kyndit×Tmoh"] },
+      { id: "r4", name: "We The Maniac (WTM)", players: ["WTM×xSILENCEx", "WTM××SILENCEx"] },
+      { id: "r5", name: "Mawkyrwat-MKT", players: ["MKT•EXODUS", "MKT•DROK"] },
+      { id: "r6", name: "MRK ESPORTS", players: ["MRK٭NIKKYBOY"] },
+      { id: "r7", name: "HEALING", players: ["乛LMI0×͜×", "乛LM10×͜×"] },
+      { id: "r8", name: "777Shillong", players: ["Dantayy"] },
+    ];
+
+    const slice = (
+      match: number,
+      pos: number,
+      group: string,
+      playerKills: Record<string, number>,
+    ): RawGeminiOutput => ({
+      matches_detected: 1,
+      groups: [{ group, players: Object.keys(playerKills), matches: [{ match, position: pos, playerKills }] }],
+    });
+
+    const m1 = {
+      matches_detected: 1,
+      groups: [
+        slice(1, 1, "Team Kakashi", { Yourstepdäd: 9 }).groups[0],
+        slice(1, 2, "4DE", { "I'D WIN": 0 }).groups[0],
+        slice(1, 3, "NONGSHIM", { "Kyndit×Tmoh": 0 }).groups[0],
+        slice(1, 4, "We The Maniac (WTM)", { "WTM××SILENCEx": 0 }).groups[0],
+        slice(1, 5, "Mawkyrwat-MKT", { "MKT • EXO D US": 1, "MKT • DROK": 0 }).groups[0],
+        slice(1, 6, "MRK ESPORTS", { "MRK٭NIKKYBOY": 0 }).groups[0],
+        slice(1, 7, "HEALING", { "乛LM10×͜×": 0 }).groups[0],
+        slice(1, 8, "777Shillong", { Dantayyy: 1 }).groups[0],
+      ],
+    };
+    const m2 = {
+      matches_detected: 1,
+      groups: [
+        slice(1, 1, "Team Kakashi", { Yourstepdäd: 6 }).groups[0],
+        slice(1, 2, "4DE", { "I'D WIN": 3 }).groups[0],
+        slice(1, 3, "NONGSHIM", { "Kyndit×Tmoh": 1 }).groups[0],
+        slice(1, 4, "We The Maniac (WTM)", { "WTM×xSILENCEx": 0 }).groups[0],
+        slice(1, 5, "Mawkyrwat-MKT", { "MKT • EXO D US": 1, "MKT•DROK": 1 }).groups[0],
+        slice(1, 6, "MRK ESPORTS", { "MRK*®NIKKYBOY": 2 }).groups[0],
+        slice(1, 7, "HEALING", { "叮LMID0×‿×": 0 }).groups[0],
+        slice(1, 8, "777Shillong", { Dantayyyy: 0 }).groups[0],
+      ],
+    };
+    const m3 = {
+      matches_detected: 1,
+      groups: [
+        slice(1, 1, "Team Kakashi", { Yourstepdad: 9 }).groups[0],
+        slice(1, 2, "4DE", { "I’D WIN": 3 }).groups[0],
+        slice(1, 3, "NONGSHIM", { KynditxTmoh: 1 }).groups[0],
+        slice(1, 4, "We The Maniac (WTM)", { "WTM××SILENCEx": 0 }).groups[0],
+        slice(1, 5, "Mawkyrwat-MKT", { "MKT • EXO D US": 2, "MKT•DROK": 1 }).groups[0],
+        slice(1, 6, "MRK ESPORTS", { "MRK٭NIKKYBOY": 0 }).groups[0],
+        slice(1, 7, "HEALING", { "乛LM10×͜×": 1 }).groups[0],
+        slice(1, 8, "777Shillong", { Dantayyyy: 2 }).groups[0],
+      ],
+    };
+
+    const merged = mergeSingleMatchOcrResults([m1, m2, m3], noisyRoster);
+
+    const fourDe = merged.groups.find((g) => g.group === "4DE");
+    assert.deepEqual(fourDe?.players, ["I'D WIN"]);
+
+    const kakashi = merged.groups.find((g) => g.group === "Team Kakashi");
+    assert.deepEqual(kakashi?.players, ["Yourstepdäd"]);
+
+    const nong = merged.groups.find((g) => g.group === "NONGSHIM");
+    assert.deepEqual(nong?.players, ["Kyndit×Tmoh"]);
+
+    const wtm = merged.groups.find((g) => g.group === "We The Maniac (WTM)");
+    assert.deepEqual(wtm?.players, ["WTM××SILENCEx"]);
+
+    const mkt = merged.groups.find((g) => g.group === "Mawkyrwat-MKT");
+    assert.deepEqual(mkt?.players, ["MKT • EXO D US", "MKT•DROK"]);
+
+    const mrk = merged.groups.find((g) => g.group === "MRK ESPORTS");
+    assert.deepEqual(mrk?.players, ["MRK٭NIKKYBOY"]);
+
+    const heal = merged.groups.find((g) => g.group === "HEALING");
+    assert.deepEqual(heal?.players, ["乛LM10×͜×"]);
+
+    const s777 = merged.groups.find((g) => g.group === "777Shillong");
+    assert.deepEqual(s777?.players, ["Dantayyyy"]);
   });
 });

@@ -261,7 +261,7 @@ function normPlayer(s: string): string {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[\s_\-.]+/g, "")
+    .replace(/['’‘\s_\-.]+/g, "")
     .trim();
 }
 
@@ -358,14 +358,63 @@ function ocrConfusableSkeleton(s: string): string {
     .replace(/5/g, "s");
 }
 
-function countComplexity(s: string): { nonAscii: number; punct: number; len: number } {
+function clantagXSkeleton(s: string): string {
+  return s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[×✕✖]/g, "x")
+    .toLowerCase()
+    .replace(/[đðøłßæœþ]/g, (ch) => LATIN_CONFUSABLES[ch] ?? ch)
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function collapsedRepeatSkeleton(s: string): string {
+  return ocrConfusableSkeleton(s).replace(/([a-z])\1+/g, "$1$1");
+}
+
+function isCrossMatchVariant(a: string, b: string): boolean {
+  const normA = normPlayer(a);
+  const normB = normPlayer(b);
+  if (normA && normA === normB) return true;
+
+  const skelA = asciiSkeleton(a);
+  const skelB = asciiSkeleton(b);
+  if (skelA.length >= 3 && skelA === skelB) return true;
+
+  const clantagA = clantagXSkeleton(a);
+  const clantagB = clantagXSkeleton(b);
+  if (clantagA.length >= 4 && clantagA === clantagB) return true;
+
+  const confA = ocrConfusableSkeleton(a);
+  const confB = ocrConfusableSkeleton(b);
+  if (confA.length >= 5 && confA === confB) return true;
+
+  const repA = collapsedRepeatSkeleton(a);
+  const repB = collapsedRepeatSkeleton(b);
+  if (repA.length >= 5 && repA === repB) return true;
+
+  // Decorative CJK/symbol 1-char OCR slip (e.g. "乛LM10×͜×" vs "叮LMID0×‿×")
+  if (
+    Math.min(confA.length, confB.length) >= 4 &&
+    sharesAnyNonAsciiChar(a, b) &&
+    !(/\d$/.test(confA) && /\d$/.test(confB)) &&
+    editDistanceWithin(confA, confB, 1)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function countComplexity(s: string): { nonAscii: number; punct: number; compactLen: number } {
   const normalizedQuote = s.replace(/[’‘]/g, "'");
   let nonAscii = 0;
   for (const ch of Array.from(normalizedQuote.normalize("NFKC"))) {
     if (!/[\s\x00-\x7F]/.test(ch)) nonAscii++;
   }
   const punct = (normalizedQuote.match(/[^a-zA-Z0-9\s]/g) ?? []).length;
-  return { nonAscii, punct, len: normalizedQuote.trim().length };
+  const compactLen = normalizedQuote.replace(/\s*([^a-zA-Z0-9\s])\s*/g, "$1").trim().length;
+  return { nonAscii, punct, compactLen };
 }
 
 function shouldPreferRosterSpelling(rosterName: string, screenName: string): boolean {
@@ -374,13 +423,13 @@ function shouldPreferRosterSpelling(rosterName: string, screenName: string): boo
   // Never downgrade richer screen Unicode/symbols/spaces to a plainer registration spelling
   if (r.nonAscii !== s.nonAscii) return r.nonAscii > s.nonAscii;
   if (r.punct !== s.punct) return r.punct > s.punct;
-  if (r.len !== s.len) return r.len > s.len;
+  if (r.compactLen !== s.compactLen) return r.compactLen > s.compactLen;
   // Pure ASCII casing-only difference (e.g. "Mxduh" vs "MxDUH"): keep screen casing
   if (r.nonAscii === 0 && rosterName.toLowerCase() === screenName.toLowerCase()) {
     return false;
   }
   // Same non-ASCII complexity (e.g. MRK々FRED vs MRK⁕FRED, NØI・ĀYŪB vs NØI・ĀYŠB): trust exact roster glyphs
-  return r.nonAscii > 0 || r.punct > 0;
+  return r.nonAscii > 0;
 }
 
 interface SingleMatchSlice {
@@ -1062,77 +1111,80 @@ export function mergeSingleMatchOcrResults(
         spellingCounts.set(p, (spellingCounts.get(p) ?? 0) + 1);
       }
     }
+    const rosterSet = new Set(roster);
     const compareCandidateQuality = (a: string, b: string): number => {
       const ca = countComplexity(a);
       const cb = countComplexity(b);
       if (ca.nonAscii !== cb.nonAscii) return cb.nonAscii - ca.nonAscii;
-      if (ca.punct !== cb.punct) return cb.punct - ca.punct;
-      if (ca.len !== cb.len) return cb.len - ca.len;
       const freqDiff = (spellingCounts.get(b) ?? 0) - (spellingCounts.get(a) ?? 0);
       if (freqDiff !== 0) return freqDiff;
+      const rosterDiff = (rosterSet.has(b) ? 1 : 0) - (rosterSet.has(a) ? 1 : 0);
+      if (rosterDiff !== 0) return rosterDiff;
+      if (ca.compactLen !== cb.compactLen) return cb.compactLen - ca.compactLen;
+      if (ca.punct !== cb.punct) return cb.punct - ca.punct;
       return a.localeCompare(b);
     };
     const dominantCandidates = Array.from(spellingCounts.keys()).sort(compareCandidateQuality);
 
-    const resolveCanonicalForMatch = (rawName: string, usedInMatch: Set<string>): string => {
-      // Exact roster hit first
-      const exactRoster = roster.find((rp) => rp === rawName);
-      if (exactRoster) return exactRoster;
+    const resolveCanonicalForMatch = (rawName: string, usedByOthers: Set<string>): string => {
+      // Unify cross-match OCR variants first so a stale roster typo never splits a player across matches
+      const bestCrossMatch = dominantCandidates.find(
+        (dc) => !usedByOthers.has(dc) && isCrossMatchVariant(rawName, dc),
+      );
+      const unifiedScreen =
+        bestCrossMatch &&
+        bestCrossMatch !== rawName &&
+        compareCandidateQuality(bestCrossMatch, rawName) < 0
+          ? bestCrossMatch
+          : rawName;
 
       // Exact/normPlayer hit in roster — only adopt roster spelling if it doesn't strip screen symbols/formatting
-      const normRaw = normPlayer(rawName);
-      if (normRaw) {
-        const normRoster = roster.find((rp) => normPlayer(rp) === normRaw);
-        if (normRoster && shouldPreferRosterSpelling(normRoster, rawName)) {
+      const normUnified = normPlayer(unifiedScreen);
+      if (normUnified) {
+        const normRoster = roster.find(
+          (rp) => !usedByOthers.has(rp) && normPlayer(rp) === normUnified,
+        );
+        if (normRoster && shouldPreferRosterSpelling(normRoster, unifiedScreen)) {
           return normRoster;
         }
       }
 
       // Unique decorative/symbol confusable hit against unused roster players (only when roster is at least as rich)
-      const unusedRoster = roster.filter((rp) => !usedInMatch.has(rp));
+      const unusedRoster = roster.filter((rp) => !usedByOthers.has(rp));
       const rosterMatches = unusedRoster.filter(
-        (rp) => isDecorativeConfusableMatch(rawName, rp) && shouldPreferRosterSpelling(rp, rawName),
+        (rp) =>
+          isDecorativeConfusableMatch(unifiedScreen, rp) &&
+          shouldPreferRosterSpelling(rp, unifiedScreen),
       );
       if (rosterMatches.length === 1) return rosterMatches[0];
 
       // Pure CJK/symbol name fallback when only one unused non-ASCII roster player shares a glyph
-      if (asciiSkeleton(rawName).length === 0) {
+      if (asciiSkeleton(unifiedScreen).length === 0) {
         const cjkRosterMatches = unusedRoster.filter(
-          (rp) => asciiSkeleton(rp).length === 0 && sharesAnyNonAsciiChar(rawName, rp),
+          (rp) => asciiSkeleton(rp).length === 0 && sharesAnyNonAsciiChar(unifiedScreen, rp),
         );
         if (cjkRosterMatches.length === 1) return cjkRosterMatches[0];
       }
 
-      // Pick the single highest-ranked cross-match spelling (prevents two variants from swapping with each other)
-      const rawSkel = asciiSkeleton(rawName);
-      const rawConfusable = ocrConfusableSkeleton(rawName);
-      const bestCrossMatch = dominantCandidates.find((dc) => {
-        if (usedInMatch.has(dc)) return false;
-        const dcSkel = asciiSkeleton(dc);
-        if (dcSkel.length >= 3 && dcSkel === rawSkel) return true;
-        if (rawConfusable.length >= 6 && ocrConfusableSkeleton(dc) === rawConfusable) return true;
-        return false;
-      });
-      if (bestCrossMatch && bestCrossMatch !== rawName && compareCandidateQuality(bestCrossMatch, rawName) < 0) {
-        return bestCrossMatch;
-      }
-
-      return rawName;
+      return unifiedScreen;
     };
 
     const allCanonicalPlayers: string[] = [];
     for (const m of group.matches) {
       const entries = Object.entries(m.playerKills ?? {});
-      const usedInMatch = new Set<string>();
-      // Reserve exact roster matches first so two players never steal each other's canonical name
-      for (const [p] of entries) {
-        const exact = roster.find((rp) => rp === p || (normPlayer(p) && normPlayer(rp) === normPlayer(p)));
-        if (exact) usedInMatch.add(exact);
-      }
       const nextKills: Record<string, number> = {};
-      for (const [rawName, kills] of entries) {
-        const canonical = resolveCanonicalForMatch(rawName, usedInMatch);
-        usedInMatch.add(canonical);
+      for (let i = 0; i < entries.length; i++) {
+        const [rawName, kills] = entries[i];
+        const usedByOthers = new Set<string>(Object.keys(nextKills));
+        for (let j = i + 1; j < entries.length; j++) {
+          const otherRaw = entries[j][0];
+          usedByOthers.add(otherRaw);
+          const otherExact = roster.find(
+            (rp) => rp === otherRaw || (normPlayer(otherRaw) && normPlayer(rp) === normPlayer(otherRaw)),
+          );
+          if (otherExact) usedByOthers.add(otherExact);
+        }
+        const canonical = resolveCanonicalForMatch(rawName, usedByOthers);
         nextKills[canonical] =
           nextKills[canonical] === undefined ? kills : Math.max(nextKills[canonical], kills);
         if (!allCanonicalPlayers.includes(canonical)) allCanonicalPlayers.push(canonical);
