@@ -378,7 +378,11 @@ export default function AddTeamsScreen({
                 <div className="text-center py-12">
                   <History className="h-10 w-10 mx-auto mb-3" style={{ color:"rgba(196,181,253,0.2)" }} />
                   <p className="text-sm" style={{ color:"rgba(196,181,253,0.4)" }}>
-                    {pastTeams.length === 0 ? "No past teams yet" : "All past teams are already added"}
+                    {pastSearch.trim()
+                      ? `No past teams match "${pastSearch.trim()}"`
+                      : pastTeams.length === 0
+                        ? "No past teams yet"
+                        : "All past teams are already added"}
                   </p>
                 </div>
               );

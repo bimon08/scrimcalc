@@ -13,7 +13,14 @@ import {
 } from "./components";
 import { useCloudSync } from "./hooks/useCloudSync";
 import { useSubscription } from "./hooks/useSubscription";
-import { createTournament, parsePointCalcFile } from "@/lib/storage";
+import {
+  createTournament,
+  deletePastTeam,
+  normalizePastTeamKey,
+  parsePointCalcFile,
+  updatePastTeamEntry,
+  upsertPastTeam,
+} from "@/lib/storage";
 import { computeStandings as computeStandingsFromTournament, normalizeAndAssign } from "@/lib/standings";
 import { parseTeamPaste } from "@/lib/parseTeam";
 import { generatePrompt } from "@/lib/prompt";
@@ -352,6 +359,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
     };
     const updated = { ...tournament, teams: [...tournament.teams, newTeam] };
     save(updated);
+    setPastTeams(upsertPastTeam(newTeam));
     // Auto-create leader wallet (captain name or team name)
     const captainName = players[0] || newTeam.name;
     upsertLeaderWallet(captainName, phoneDigits);
@@ -765,14 +773,16 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
             }
           }}
           onDeletePastTeam={(pt) => {
-            const updated = pastTeams.filter(p => p.name.toLowerCase().trim() !== pt.name.toLowerCase().trim());
-            setPastTeams(updated);
-            import("@/lib/storage").then(({ savePastTeams }) => savePastTeams(updated));
+            deletePastTeam(pt.name);
+            setPastTeams((prev) =>
+              prev.filter((p) => normalizePastTeamKey(p.name) !== normalizePastTeamKey(pt.name)),
+            );
           }}
           onUpdatePastTeam={(pt) => {
-            const updated = pastTeams.map(p => p.name.toLowerCase().trim() === pt.name.toLowerCase().trim() ? pt : p);
-            setPastTeams(updated);
-            import("@/lib/storage").then(({ savePastTeams }) => savePastTeams(updated));
+            updatePastTeamEntry(pt);
+            setPastTeams((prev) =>
+              prev.map((p) => (normalizePastTeamKey(p.name) === normalizePastTeamKey(pt.name) ? pt : p)),
+            );
           }}
         />
       )}

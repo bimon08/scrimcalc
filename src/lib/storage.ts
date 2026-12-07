@@ -236,40 +236,145 @@ export interface PastTeam {
 }
 
 const PAST_TEAMS_KEY = "bgmi_past_teams";
+const DELETED_PAST_TEAMS_KEY = "bgmi_deleted_past_teams";
+
+export function normalizePastTeamKey(name: string): string {
+  return name.toLowerCase().trim();
+}
+
+function cleanPastTeamPlayers(players?: string[]): string[] {
+  return (players ?? []).filter(p => {
+    const trimmed = p.trim();
+    if (!trimmed) return false;
+    if (/^\d+$/.test(trimmed)) return false; // purely numeric
+    if (trimmed.length <= 1) return false; // single char
+    return true;
+  });
+}
 
 export function loadPastTeams(): PastTeam[] {
   if (typeof window === "undefined") return [];
   try {
-    return JSON.parse(localStorage.getItem(PAST_TEAMS_KEY) || "[]") as PastTeam[];
+    const parsed = JSON.parse(localStorage.getItem(PAST_TEAMS_KEY) || "[]");
+    return Array.isArray(parsed) ? (parsed as PastTeam[]) : [];
   } catch { return []; }
 }
 
 export function savePastTeams(teams: PastTeam[]): void {
-  localStorage.setItem(PAST_TEAMS_KEY, JSON.stringify(teams));
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(PAST_TEAMS_KEY, JSON.stringify(teams));
+  } catch { /* quota exceeded, ignore */ }
 }
 
-/** Collect all teams from all tournaments into the past teams pool (deduped by name) */
-export function syncPastTeamsFromTournaments(tournaments: Tournament[]): PastTeam[] {
+export function getDeletedPastTeamKeys(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(DELETED_PAST_TEAMS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed
+        .filter((item): item is string => typeof item === "string")
+        .map(normalizePastTeamKey)
+        .filter(Boolean),
+    );
+  } catch { return new Set(); }
+}
+
+function saveDeletedPastTeamKeys(keys: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(DELETED_PAST_TEAMS_KEY, JSON.stringify([...keys]));
+  } catch { /* quota exceeded, ignore */ }
+}
+
+export function markPastTeamDeleted(name: string): void {
+  const key = normalizePastTeamKey(name);
+  if (!key) return;
+  const keys = getDeletedPastTeamKeys();
+  keys.add(key);
+  saveDeletedPastTeamKeys(keys);
+}
+
+export function clearDeletedPastTeam(name: string): void {
+  const key = normalizePastTeamKey(name);
+  if (!key) return;
+  const keys = getDeletedPastTeamKeys();
+  if (!keys.has(key)) return;
+  keys.delete(key);
+  saveDeletedPastTeamKeys(keys);
+}
+
+/** Remove a team from the past teams pool and remember deletion so tournament sync won't restore it */
+export function deletePastTeam(name: string): PastTeam[] {
+  const key = normalizePastTeamKey(name);
+  const existing = loadPastTeams();
+  const updated = key
+    ? existing.filter(t => normalizePastTeamKey(t.name) !== key)
+    : existing;
+  savePastTeams(updated);
+  if (key) markPastTeamDeleted(name);
+  return updated;
+}
+
+/** Update an existing entry in the past teams pool */
+export function updatePastTeamEntry(team: PastTeam): PastTeam[] {
+  const key = normalizePastTeamKey(team.name);
+  const existing = loadPastTeams();
+  const updated = existing.map(t => (normalizePastTeamKey(t.name) === key ? team : t));
+  savePastTeams(updated);
+  return updated;
+}
+
+/** Explicitly re-add or update a team in the past teams pool (clears any prior deletion tombstone) */
+export function upsertPastTeam(team: Pick<import("./types").Team, "name" | "phone" | "players">): PastTeam[] {
+  const key = normalizePastTeamKey(team.name);
+  if (!key) return loadPastTeams();
+  clearDeletedPastTeam(team.name);
   const existing = loadPastTeams();
   const byName = new Map<string, PastTeam>();
-  // Existing first
-  existing.forEach(t => byName.set(t.name.toLowerCase().trim(), t));
-  // Then all tournament teams (newer data wins)
-  tournaments.forEach(tour => {
+  existing.forEach(t => {
+    const k = normalizePastTeamKey(t.name);
+    if (k) byName.set(k, t);
+  });
+  byName.set(key, {
+    name: team.name.trim(),
+    phone: team.phone,
+    players: cleanPastTeamPlayers(team.players),
+  });
+  const merged = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  savePastTeams(merged);
+  return merged;
+}
+
+/** Collect all teams from all tournaments into the past teams pool (deduped by name, respecting deletions) */
+export function syncPastTeamsFromTournaments(tournaments: Tournament[]): PastTeam[] {
+  const deleted = getDeletedPastTeamKeys();
+  const existing = loadPastTeams();
+  const byName = new Map<string, PastTeam>();
+  // Existing first (drop any previously deleted entries)
+  existing.forEach(t => {
+    const key = normalizePastTeamKey(t.name);
+    if (!key || deleted.has(key)) return;
+    byName.set(key, t);
+  });
+  // Sort oldest-to-newest so newer tournament data wins regardless of API order
+  const orderedTournaments = [...tournaments].sort((a, b) => {
+    const aTs = Date.parse(a.updatedAt ?? a.createdAt ?? "") || 0;
+    const bTs = Date.parse(b.updatedAt ?? b.createdAt ?? "") || 0;
+    return aTs - bTs;
+  });
+  // Then all tournament teams (newer data wins, skipping deleted past teams)
+  orderedTournaments.forEach(tour => {
     tour.teams.forEach(team => {
-      const key = team.name.toLowerCase().trim();
-      // Filter out purely numeric entries (phone numbers, indices) and single chars
-      const cleanPlayers = (team.players ?? []).filter(p => {
-        const trimmed = p.trim();
-        if (!trimmed) return false;
-        if (/^\d+$/.test(trimmed)) return false; // purely numeric
-        if (trimmed.length <= 1) return false; // single char
-        return true;
-      });
+      const key = normalizePastTeamKey(team.name);
+      if (!key || deleted.has(key)) return;
       byName.set(key, {
         name: team.name,
         phone: team.phone,
-        players: cleanPlayers,
+        players: cleanPastTeamPlayers(team.players),
       });
     });
   });
