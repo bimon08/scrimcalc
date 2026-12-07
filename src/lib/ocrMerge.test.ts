@@ -567,4 +567,81 @@ describe("ocrMerge", () => {
     const tac = merged.groups.find((g) => g.group === "Tactical sports");
     assert.deepEqual(tac?.matches[0].playerKills, { "NØI・ĀYŪB": 0 });
   });
+
+  it("preserves richer screen spellings over plain registration names and unifies cross-match 1/I/5/S drift", () => {
+    const prodRoster: Team[] = [
+      { id: "t1", name: "Tactical sports", players: ["Ninja Sumit", "TAC sharping"] },
+      { id: "t2", name: "Lmb", players: ["FINAL BOSS", "Mxduh"] },
+      { id: "t3", name: "DIVINE ESPORTS", players: ["DExGHOUL"] },
+    ];
+
+    const m1: RawGeminiOutput = {
+      matches_detected: 1,
+      groups: [
+        {
+          group: "Tactical sports",
+          players: ["NINJAダSÚMIT", "TACxSHARPING"],
+          matches: [{ match: 1, position: 1, playerKills: { "NINJAダSÚMIT": 2, TACxSHARPING: 3 } }],
+        },
+        {
+          group: "Lmb",
+          players: ["〖FINAL〗BOSS", "MxDUH"],
+          matches: [{ match: 1, position: 2, playerKills: { "〖FINAL〗BOSS": 1, MxDUH: 0 } }],
+        },
+        {
+          group: "DIVINE ESPORTS",
+          players: ["DExGHOUL15"],
+          matches: [{ match: 1, position: 3, playerKills: { DExGHOUL15: 4 } }],
+        },
+      ],
+    };
+
+    const m2: RawGeminiOutput = {
+      matches_detected: 1,
+      groups: [
+        {
+          group: "Lmb",
+          players: ["〖FINAL〗BOSS", "MxDUH"],
+          matches: [{ match: 1, position: 1, playerKills: { "〖FINAL〗BOSS": 2, MxDUH: 1 } }],
+        },
+        {
+          group: "DIVINE ESPORTS",
+          players: ["DExGHOULIS"],
+          matches: [{ match: 1, position: 4, playerKills: { DExGHOULIS: 2 } }],
+        },
+      ],
+    };
+
+    const m3: RawGeminiOutput = {
+      matches_detected: 1,
+      groups: [
+        {
+          group: "Tactical sports",
+          players: ["NINJAダSÚMIT", "TACxSHARPING"],
+          matches: [{ match: 1, position: 1, playerKills: { "NINJAダSÚMIT": 5, TACxSHARPING: 1 } }],
+        },
+        {
+          group: "DIVINE ESPORTS",
+          players: ["DExGHOUL15"],
+          matches: [{ match: 1, position: 5, playerKills: { DExGHOUL15: 1 } }],
+        },
+      ],
+    };
+
+    const merged = mergeSingleMatchOcrResults([m1, m2, m3], prodRoster);
+
+    const tac = merged.groups.find((g) => g.group === "Tactical sports");
+    assert.deepEqual(tac?.matches[0].playerKills, { "NINJAダSÚMIT": 2, TACxSHARPING: 3 });
+
+    const lmb = merged.groups.find((g) => g.group === "Lmb");
+    assert.deepEqual(lmb?.matches[0].playerKills, { "〖FINAL〗BOSS": 1, MxDUH: 0 });
+
+    const divine = merged.groups.find((g) => g.group === "DIVINE ESPORTS");
+    assert.equal(divine?.players.length, 1);
+    assert.deepEqual(divine?.matches.map((m) => m.playerKills), [
+      { DExGHOUL15: 4 },
+      { DExGHOUL15: 2 },
+      { DExGHOUL15: 1 },
+    ]);
+  });
 });

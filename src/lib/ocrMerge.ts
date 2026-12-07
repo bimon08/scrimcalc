@@ -351,6 +351,38 @@ function sharesAnyNonAsciiChar(a: string, b: string): boolean {
   return false;
 }
 
+function ocrConfusableSkeleton(s: string): string {
+  return asciiSkeleton(s)
+    .replace(/0/g, "o")
+    .replace(/[1il]/g, "i")
+    .replace(/5/g, "s");
+}
+
+function countComplexity(s: string): { nonAscii: number; punct: number; len: number } {
+  const normalizedQuote = s.replace(/[’‘]/g, "'");
+  let nonAscii = 0;
+  for (const ch of Array.from(normalizedQuote.normalize("NFKC"))) {
+    if (!/[\s\x00-\x7F]/.test(ch)) nonAscii++;
+  }
+  const punct = (normalizedQuote.match(/[^a-zA-Z0-9\s]/g) ?? []).length;
+  return { nonAscii, punct, len: normalizedQuote.trim().length };
+}
+
+function shouldPreferRosterSpelling(rosterName: string, screenName: string): boolean {
+  const r = countComplexity(rosterName);
+  const s = countComplexity(screenName);
+  // Never downgrade richer screen Unicode/symbols/spaces to a plainer registration spelling
+  if (r.nonAscii !== s.nonAscii) return r.nonAscii > s.nonAscii;
+  if (r.punct !== s.punct) return r.punct > s.punct;
+  if (r.len !== s.len) return r.len > s.len;
+  // Pure ASCII casing-only difference (e.g. "Mxduh" vs "MxDUH"): keep screen casing
+  if (r.nonAscii === 0 && rosterName.toLowerCase() === screenName.toLowerCase()) {
+    return false;
+  }
+  // Same non-ASCII complexity (e.g. MRK々FRED vs MRK⁕FRED, NØI・ĀYŪB vs NØI・ĀYŠB): trust exact roster glyphs
+  return r.nonAscii > 0 || r.punct > 0;
+}
+
 interface SingleMatchSlice {
   entries: Array<{
     group: string;
@@ -1023,32 +1055,44 @@ export function mergeSingleMatchOcrResults(
   for (const group of finalGroups) {
     const roster = rosterPlayersByGroup.get(normKey(group.group)) ?? [];
 
-    // Count spelling frequency across matches to pick stable dominant fallback for unregistered players
+    // Build one deterministic canonical spelling per cross-match variant bucket so variants never swap with each other
     const spellingCounts = new Map<string, number>();
     for (const m of group.matches) {
       for (const p of Object.keys(m.playerKills ?? {})) {
         spellingCounts.set(p, (spellingCounts.get(p) ?? 0) + 1);
       }
     }
-    const dominantCandidates = Array.from(spellingCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name);
+    const compareCandidateQuality = (a: string, b: string): number => {
+      const ca = countComplexity(a);
+      const cb = countComplexity(b);
+      if (ca.nonAscii !== cb.nonAscii) return cb.nonAscii - ca.nonAscii;
+      if (ca.punct !== cb.punct) return cb.punct - ca.punct;
+      if (ca.len !== cb.len) return cb.len - ca.len;
+      const freqDiff = (spellingCounts.get(b) ?? 0) - (spellingCounts.get(a) ?? 0);
+      if (freqDiff !== 0) return freqDiff;
+      return a.localeCompare(b);
+    };
+    const dominantCandidates = Array.from(spellingCounts.keys()).sort(compareCandidateQuality);
 
     const resolveCanonicalForMatch = (rawName: string, usedInMatch: Set<string>): string => {
       // Exact roster hit first
       const exactRoster = roster.find((rp) => rp === rawName);
       if (exactRoster) return exactRoster;
 
-      // Exact/normPlayer hit in roster
+      // Exact/normPlayer hit in roster — only adopt roster spelling if it doesn't strip screen symbols/formatting
       const normRaw = normPlayer(rawName);
       if (normRaw) {
         const normRoster = roster.find((rp) => normPlayer(rp) === normRaw);
-        if (normRoster) return normRoster;
+        if (normRoster && shouldPreferRosterSpelling(normRoster, rawName)) {
+          return normRoster;
+        }
       }
 
-      // Unique decorative/symbol confusable hit against unused roster players
+      // Unique decorative/symbol confusable hit against unused roster players (only when roster is at least as rich)
       const unusedRoster = roster.filter((rp) => !usedInMatch.has(rp));
-      const rosterMatches = unusedRoster.filter((rp) => isDecorativeConfusableMatch(rawName, rp));
+      const rosterMatches = unusedRoster.filter(
+        (rp) => isDecorativeConfusableMatch(rawName, rp) && shouldPreferRosterSpelling(rp, rawName),
+      );
       if (rosterMatches.length === 1) return rosterMatches[0];
 
       // Pure CJK/symbol name fallback when only one unused non-ASCII roster player shares a glyph
@@ -1059,15 +1103,19 @@ export function mergeSingleMatchOcrResults(
         if (cjkRosterMatches.length === 1) return cjkRosterMatches[0];
       }
 
-      // Dominant cross-match spelling unification for unregistered/sub players
-      const dominantMatches = dominantCandidates.filter(
-        (dc) =>
-          dc !== rawName &&
-          !usedInMatch.has(dc) &&
-          asciiSkeleton(dc).length >= 3 &&
-          asciiSkeleton(dc) === asciiSkeleton(rawName),
-      );
-      if (dominantMatches.length === 1) return dominantMatches[0];
+      // Pick the single highest-ranked cross-match spelling (prevents two variants from swapping with each other)
+      const rawSkel = asciiSkeleton(rawName);
+      const rawConfusable = ocrConfusableSkeleton(rawName);
+      const bestCrossMatch = dominantCandidates.find((dc) => {
+        if (usedInMatch.has(dc)) return false;
+        const dcSkel = asciiSkeleton(dc);
+        if (dcSkel.length >= 3 && dcSkel === rawSkel) return true;
+        if (rawConfusable.length >= 6 && ocrConfusableSkeleton(dc) === rawConfusable) return true;
+        return false;
+      });
+      if (bestCrossMatch && bestCrossMatch !== rawName && compareCandidateQuality(bestCrossMatch, rawName) < 0) {
+        return bestCrossMatch;
+      }
 
       return rawName;
     };

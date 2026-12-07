@@ -89,7 +89,9 @@ DIGIT READING — CRITICAL FOR 100% ACCURACY:
 PLAYER NAME MATCHING:
 - Match each squad to the closest registered team above using player names if registered teams are provided.
 - In-game names often differ slightly from registered names (extra symbols, spaces, case changes, Unicode variants).
-- Output the EXACT in-game name as shown on screen in "players" and "playerKills" (do NOT overwrite with the registered roster spelling).`;
+- Output the EXACT in-game name as shown on screen in "players" and "playerKills" — NEVER overwrite or simplify it with a plain registered roster spelling (e.g. keep "〖FINAL〗BOSS", "NINJAダSÚMIT", "爪尺孔ㄥ凵", "WOJxFRANK'", "MKT・EXO D US" verbatim as displayed).
+- NEVER invent or add a registered roster player who is not visibly shown in that match block (max 4 players per block).
+- Distinguish lookalike glyphs carefully in BGMI's condensed font: "1" vs "I" vs "l", "0" vs "O", "5" vs "S", and count repeated letters carefully.`;
 
 /**
  * Prompt for Stage 1 lightweight match grouping across thumbnails.

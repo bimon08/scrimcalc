@@ -391,7 +391,7 @@ async function callGeminiWithFailover(opts: {
       onKeyTried,
     } = laneOpts;
 
-    for (let recoveryPass = 0; recoveryPass < (allowMultiPass && allowRecoveryPass ? 3 : 1); recoveryPass++) {
+    for (let recoveryPass = 0; recoveryPass < (allowMultiPass && allowRecoveryPass ? 2 : 1); recoveryPass++) {
       let passSawTransient = false;
       let passSawKeyAuthOrRateLimit = false;
       let allowedModelsThisPass = laneModels;
@@ -424,7 +424,7 @@ async function callGeminiWithFailover(opts: {
           sharedState.overloadedModels.delete(m);
         }
         onStage?.("Retrying busy AI models…");
-        await new Promise((r) => setTimeout(r, recoveryPass === 1 ? 2000 : 3500));
+        await new Promise((r) => setTimeout(r, recoveryPass === 1 ? 1000 : 2000));
         if (globalWon || laneSignal.aborted) {
           throw new Error("LANE_ABORTED");
         }
@@ -442,6 +442,7 @@ async function callGeminiWithFailover(opts: {
         let shouldRotateKey = false;
         let sawTransient = false;
         let sawKeyAuthOrRateLimit = false;
+        let primaryOverloadRetryUsed = false;
         const orderedModels = orderOcrModels(allowedModelsThisPass, {
           deadModels: sharedState.deadModels,
           overloadedModels: sharedState.overloadedModels,
@@ -711,6 +712,7 @@ async function callGeminiWithFailover(opts: {
                 overloadedSet.add(activeKey.keyIndex);
                 sharedState.overloadedKeysByModel.set(model, overloadedSet);
 
+                const isPrimaryGlobalModel = model === models[0];
                 const hasAnotherHealthyKeyForPrimary =
                   modelIdx === 0 &&
                   candidatePool.some(
@@ -722,18 +724,45 @@ async function callGeminiWithFailover(opts: {
                 const shouldRetryPrimaryAnotherKey = hasAnotherHealthyKeyForPrimary;
 
                 if (
-                  overloadedSet.size >= Math.max(Math.min(keyPool.length, 2), 1) ||
-                  !shouldRetryPrimaryAnotherKey
+                  !isPrimaryGlobalModel &&
+                  (overloadedSet.size >= Math.max(Math.min(keyPool.length, 2), 1) ||
+                    !shouldRetryPrimaryAnotherKey)
                 ) {
                   sharedState.overloadedModels.add(model);
                 }
 
-                // Only persist overload cooldown across scans if multiple keys (or single-key) fail repeatedly
-                if (overloadedSet.size >= Math.max(Math.min(keyPool.length, 2), 1) && (keyPool.length > 1 || attemptNum > 1)) {
+                // Never blacklist the primary default model in 3-minute localStorage cooldown across scans
+                if (
+                  !isPrimaryGlobalModel &&
+                  overloadedSet.size >= Math.max(Math.min(keyPool.length, 2), 1) &&
+                  (keyPool.length > 1 || attemptNum > 1)
+                ) {
                   onOverload?.(model);
                 }
 
                 if (shouldRetryPrimaryAnotherKey) {
+                  modelIdx--;
+                  sawTransient = true;
+                  break;
+                }
+
+                // Give the primary model one short-backoff retry pass across keys before falling back to slower backups
+                if (
+                  modelIdx === 0 &&
+                  isPrimaryGlobalModel &&
+                  !primaryOverloadRetryUsed &&
+                  !preferSingleSweepOnOverload
+                ) {
+                  primaryOverloadRetryUsed = true;
+                  await new Promise((r) => setTimeout(r, 700));
+                  if (globalWon || laneSignal.aborted) {
+                    throw new Error("LANE_ABORTED");
+                  }
+                  for (const k of keyPool) {
+                    triedModelKeyPairs.delete(`${model}:${k.keyIndex}`);
+                  }
+                  sharedState.overloadedKeysByModel.delete(model);
+                  sharedState.overloadedModels.delete(model);
                   modelIdx--;
                   sawTransient = true;
                   break;
@@ -2265,8 +2294,8 @@ export default function CalculateScreen({
             : "Extracting scores…",
         );
         const unitOutputs: RawGeminiOutput[][] = Array.from({ length: workUnits.length }, () => []);
-        // Run up to 4 match workers across the key pool so a 4-match scrim finishes in a single parallel wave
-        const concurrency = Math.min(workUnits.length, keyPool.length >= 2 ? Math.min(keyPool.length * 2, 4) : 1);
+        // Keep at most 1 active worker per API key (capped at 3) to avoid simultaneous 503 bursts on the same key
+        const concurrency = Math.min(workUnits.length, Math.max(Math.min(keyPool.length, 3), 1));
         let cursor = 0;
         let completedUnits = 0;
 
@@ -2320,9 +2349,9 @@ export default function CalculateScreen({
                 parts: matchParts,
                 thinkingLevel: (m) => resolveOcrThinkingLevel(m, "extract"),
                 maxOutputTokens: 65536,
-                timeoutMs: useSinglePrompt ? 55_000 : 85_000,
-                fallbackTimeoutCapMs: useSinglePrompt ? 42_000 : 60_000,
-                hedgeAfterMs: workUnits.length <= 2 ? (useSinglePrompt ? 16_000 : 24_000) : undefined,
+                timeoutMs: useSinglePrompt ? 28_000 : 65_000,
+                fallbackTimeoutCapMs: useSinglePrompt ? 22_000 : 42_000,
+                hedgeAfterMs: useSinglePrompt ? 12_000 : 18_000,
                 hedgeRetryPrimaryFirst: true,
                 allowRecoveryPass: true,
                 fallbackMode: "extract",
