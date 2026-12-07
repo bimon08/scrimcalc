@@ -316,7 +316,10 @@ export default function MainView({
           tournamentName={showRegsFor.name}
           onTournamentUpdated={onTournamentUpdated}
           onBeforeFetchRegs={onBeforeOpenRegistration}
-          onClose={() => setShowRegsFor(null)}
+          onClose={() => {
+            setShowRegsFor(null);
+            void fetchRegPages();
+          }}
         />
       )}
     </>

@@ -28,7 +28,11 @@ export async function GET(req: Request) {
       slug: true,
       savedTournamentId: true,
       isActive: true,
-      _count: { select: { registrations: true } },
+      _count: {
+        select: {
+          registrations: { where: { status: "PENDING" } },
+        },
+      },
     },
   });
 
