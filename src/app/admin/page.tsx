@@ -6,8 +6,9 @@ import { useEffect, useState } from "react";
 import { authFetch } from "@/lib/authFetch";
 import { formatDurationMs, type OcrTrace } from "@/lib/ocrDiagnostics";
 import { formatPlanTierLabel, isAutoScanStrictlyGated, normalizePlanTier, type PaidPlanTier } from "@/lib/pricing";
-import { Crown, ChevronLeft, ChevronDown, ChevronUp, RefreshCw, Clock, UserCheck, Search, Activity, Zap, Image, Timer, AlertTriangle, BarChart3, Copy } from "lucide-react";
+import { Crown, ChevronLeft, ChevronDown, ChevronUp, RefreshCw, Clock, UserCheck, Search, Activity, Zap, Image, Timer, AlertTriangle, BarChart3, Copy, FlaskConical } from "lucide-react";
 import { toast } from "sonner";
+import OcrScanLab from "./components/OcrScanLab";
 
 interface UserRow {
   id: string;
@@ -91,7 +92,9 @@ export default function AdminPage() {
   const [search, setSearch] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [grantTier, setGrantTier] = useState<PaidPlanTier>("AUTO");
-  const [activeTab, setActiveTab] = useState<"users" | "usage">("users");
+  const [activeTab, setActiveTab] = useState<"users" | "usage" | "scan-lab">("users");
+  const [scanLabRunId, setScanLabRunId] = useState<string | null>(null);
+  const [scanLabRefreshKey, setScanLabRefreshKey] = useState(0);
 
   // Usage state
   const [usageData, setUsageData] = useState<UsageData | null>(null);
@@ -247,7 +250,13 @@ export default function AdminPage() {
             <p className="text-[10px]" style={{ color: "rgba(167,139,250,0.45)" }}>{users.length} users</p>
           </div>
           <button
-            onClick={() => activeTab === "users" ? fetchUsers() : fetchUsage(usageDays)}
+            onClick={() =>
+              activeTab === "users"
+                ? fetchUsers()
+                : activeTab === "usage"
+                  ? fetchUsage(usageDays)
+                  : setScanLabRefreshKey((k) => k + 1)
+            }
             className="p-2 rounded-lg"
             style={{ color: "rgba(167,139,250,0.5)" }}
           >
@@ -277,7 +286,18 @@ export default function AdminPage() {
               border: activeTab === "usage" ? "1px solid rgba(124,58,237,0.3)" : "1px solid transparent",
             }}
           >
-            <Activity className="h-3.5 w-3.5" /> API Usage
+            <Activity className="h-3.5 w-3.5" /> Usage
+          </button>
+          <button
+            onClick={() => setActiveTab("scan-lab")}
+            className="flex-1 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5"
+            style={{
+              background: activeTab === "scan-lab" ? "rgba(16,185,129,0.18)" : "transparent",
+              color: activeTab === "scan-lab" ? "#6ee7b7" : "rgba(167,139,250,0.4)",
+              border: activeTab === "scan-lab" ? "1px solid rgba(52,211,153,0.35)" : "1px solid transparent",
+            }}
+          >
+            <FlaskConical className="h-3.5 w-3.5" /> Scan Lab
           </button>
           <button
             onClick={() => router.push("/admin/tournaments")}
@@ -335,7 +355,9 @@ export default function AdminPage() {
 
       {/* Tab Content */}
       <div className="px-4 pt-4">
-        {activeTab === "users" ? (
+        {activeTab === "scan-lab" ? (
+          <OcrScanLab initialRunId={scanLabRunId} refreshTrigger={scanLabRefreshKey} />
+        ) : activeTab === "users" ? (
           /* ======== USERS TAB ======== */
           <div className="space-y-2">
             {loading && users.length === 0 ? (
@@ -692,16 +714,30 @@ export default function AdminPage() {
                                           </p>
                                         )}
 
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            navigator.clipboard.writeText(JSON.stringify(trace, null, 2));
-                                            toast.success("Trace JSON copied");
-                                          }}
-                                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 text-[9px] font-bold"
-                                        >
-                                          <Copy className="h-2.5 w-2.5" /> Copy trace JSON
-                                        </button>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              navigator.clipboard.writeText(JSON.stringify(trace, null, 2));
+                                              toast.success("Trace JSON copied");
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 text-[9px] font-bold"
+                                          >
+                                            <Copy className="h-2.5 w-2.5" /> Copy trace JSON
+                                          </button>
+                                          {r.runId && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setScanLabRunId(r.runId ?? null);
+                                                setActiveTab("scan-lab");
+                                              }}
+                                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-[9px] font-bold"
+                                            >
+                                              <FlaskConical className="h-2.5 w-2.5" /> Open in Scan Lab
+                                            </button>
+                                          )}
+                                        </div>
                                       </>
                                     ) : (
                                       <p className="text-[9px] text-zinc-500 italic">Legacy log entry (no structured trace)</p>

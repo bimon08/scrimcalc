@@ -38,6 +38,7 @@ import {
   summarizeAttemptErrorCode,
   supportsThinkingLevelConfig,
 } from "@/lib/ocrDiagnostics";
+import type { OcrSampleImageEntry } from "@/lib/ocrAccuracy";
 import {
   OcrKeyEntry,
   PersistedKeyRotationState,
@@ -1200,6 +1201,11 @@ export default function CalculateScreen({
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const scanInFlightRef = useRef(false);
+  const currentFilesRef = useRef<File[]>([]);
+  const archivedFileCacheRef = useRef(new WeakMap<File, OcrSampleImageEntry>());
+  const archivedFilePromiseRef = useRef(new WeakMap<File, Promise<OcrSampleImageEntry | null>>());
+  const draftArchiveRunIdRef = useRef<string>(createOcrRunId());
 
   // Cache /api/ocr/config?pool=1 for 3 minutes so queueing files pre-warms Submit (configMs -> 0ms)
   const getOcrConfig = useCallback(async (): Promise<OcrConfigResponse> => {
@@ -1303,16 +1309,122 @@ export default function CalculateScreen({
     return team?.group === groupFilter;
   });
 
+  useEffect(() => {
+    currentFilesRef.current = uploadFiles;
+    if (uploadFiles.length === 0) {
+      draftArchiveRunIdRef.current = createOcrRunId();
+    }
+  }, [uploadFiles]);
+
+  const readNativeImageDims = (file: File): Promise<{ width: number; height: number } | null> =>
+    new Promise((resolve) => {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve({ width: img.width, height: img.height });
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      };
+      img.src = objectUrl;
+    });
+
+  const archiveSingleFileSilently = useCallback(
+    (file: File, sampleRunId: string, index: number): Promise<OcrSampleImageEntry | null> => {
+      const cached = archivedFileCacheRef.current.get(file);
+      if (cached) {
+        return Promise.resolve({ ...cached, index });
+      }
+      const existingPromise = archivedFilePromiseRef.current.get(file);
+      if (existingPromise) {
+        return existingPromise.then((entry) => (entry ? { ...entry, index } : null));
+      }
+
+      const task = (async (): Promise<OcrSampleImageEntry | null> => {
+        try {
+          const dims = await readNativeImageDims(file);
+          const isWebSafe =
+            file.type === "image/jpeg" ||
+            file.type === "image/png" ||
+            file.type === "image/webp";
+
+          let uploadBlob: Blob = file;
+          let uploadName = file.name || `screenshot-${index + 1}.jpg`;
+          let width = dims?.width;
+          let height = dims?.height;
+
+          if (!isWebSafe || file.size > 5 * 1024 * 1024) {
+            const encoded = await encodeImageVariant(file, {
+              maxSide: 2200,
+              quality: 0.92,
+              skipCompactJpeg: false,
+            });
+            uploadBlob = encoded.blob;
+            uploadName = `${uploadName.replace(/\.[^.]+$/, "")}.jpg`;
+            width = encoded.width;
+            height = encoded.height;
+          }
+
+          const fd = new FormData();
+          fd.append("file", uploadBlob, uploadName);
+          fd.append("runId", sampleRunId);
+          fd.append("index", String(index));
+          if (width) fd.append("width", String(width));
+          if (height) fd.append("height", String(height));
+
+          const res = await authFetch("/api/ocr/samples/upload", {
+            method: "POST",
+            body: fd,
+          });
+          if (!res.ok) return null;
+          const data = (await res.json()) as { image?: OcrSampleImageEntry };
+          if (!data.image?.url) return null;
+          archivedFileCacheRef.current.set(file, data.image);
+          return { ...data.image, index };
+        } catch {
+          return null;
+        }
+      })();
+
+      archivedFilePromiseRef.current.set(file, task);
+      return task;
+    },
+    [],
+  );
+
   // ── OCR upload handlers ──
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (isProcessing) return;
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
+    const baseIndex = uploadFiles.length;
     setUploadFiles((prev) => [...prev, ...files]);
     const addedPreviews = files.map((f) => URL.createObjectURL(f));
     setUploadPreviews((prev) => [...prev, ...addedPreviews]);
     setOcrError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+
+    if (canAutoScan) {
+      const batchRunId = draftArchiveRunIdRef.current;
+      window.setTimeout(() => {
+        if (scanInFlightRef.current) return;
+        let cursor = 0;
+        const maxPreload = Math.min(files.length, 30);
+        const preloadWorker = async () => {
+          while (true) {
+            if (scanInFlightRef.current) return;
+            const i = cursor++;
+            if (i >= maxPreload) return;
+            const f = files[i];
+            if (!currentFilesRef.current.includes(f)) continue;
+            await archiveSingleFileSilently(f, batchRunId, baseIndex + i);
+          }
+        };
+        void Promise.all(Array.from({ length: Math.min(2, maxPreload) }, () => preloadWorker()));
+      }, 450);
+    }
   };
 
   const removeFile = (idx: number) => {
@@ -1575,8 +1687,98 @@ export default function CalculateScreen({
     let firstModelName: string | undefined;
 
     setIsProcessing(true);
+    scanInFlightRef.current = true;
     setProcessStage("Analyzing screenshots…");
     setOcrError(null);
+
+    const persistSampleArchive = (opts: {
+      status: "success" | "error";
+      model: string;
+      strategy: "direct" | "two-stage" | "chunked";
+      durationMs: number;
+      rawOutput?: string;
+      parsedOutput?: RawGeminiOutput;
+      errorMessage?: string;
+    }) => {
+      void (async () => {
+        try {
+          const compactTeams = activeTeams.map((t) => ({
+            id: t.id,
+            name: t.name,
+            ...(t.group ? { group: t.group } : {}),
+            ...(Array.isArray(t.players) && t.players.length > 0 ? { players: t.players } : {}),
+          }));
+
+          const initialImages: OcrSampleImageEntry[] = orderedFiles.slice(0, 30).map((f, idx) => {
+            const cached = archivedFileCacheRef.current.get(f);
+            if (cached) return { ...cached, index: idx };
+            return {
+              index: idx,
+              name: f.name,
+              url: "",
+              mimeType: f.type || "image/jpeg",
+              sizeKB: Math.max(1, Math.round(f.size / 1024)),
+            };
+          });
+
+          const postBody = JSON.stringify({
+            runId,
+            tournamentId: tournament.id,
+            tournamentName: tournament.name,
+            teamsSnapshot: compactTeams,
+            pointSystem: tournament.pointSystem,
+            images: initialImages,
+            imageCount: orderedFiles.length,
+            model: opts.model,
+            strategy: opts.strategy,
+            status: opts.status,
+            durationMs: opts.durationMs,
+            rawOutput: opts.rawOutput,
+            parsedOutput: opts.parsedOutput,
+            errorMessage: opts.errorMessage,
+          });
+
+          await authFetch("/api/ocr/samples", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: postBody,
+            keepalive: postBody.length < 60_000,
+          }).catch(() => {});
+
+          const pendingFiles = orderedFiles
+            .slice(0, 30)
+            .map((file, idx) => ({ file, idx }))
+            .filter(({ file }) => !archivedFileCacheRef.current.has(file));
+
+          if (pendingFiles.length === 0) return;
+
+          const uploadedEntries: OcrSampleImageEntry[] = [];
+          let cursor = 0;
+          const worker = async () => {
+            while (true) {
+              const i = cursor++;
+              if (i >= pendingFiles.length) return;
+              const { file, idx } = pendingFiles[i];
+              const entry = await archiveSingleFileSilently(file, runId, idx);
+              if (entry) uploadedEntries.push(entry);
+            }
+          };
+          await Promise.all(
+            Array.from({ length: Math.min(2, pendingFiles.length) }, () => worker()),
+          );
+
+          if (uploadedEntries.length > 0) {
+            await authFetch("/api/ocr/samples", {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ runId, images: uploadedEntries }),
+            }).catch(() => {});
+          }
+        } catch {
+          // silent background archival
+        }
+      })();
+    };
 
     if (IS_DEV) {
       console.info(`[AutoScan][${runId}] start`, {
@@ -2082,6 +2284,7 @@ export default function CalculateScreen({
                 timeoutMs: useSinglePrompt ? 55_000 : 85_000,
                 fallbackTimeoutCapMs: useSinglePrompt ? 42_000 : 60_000,
                 hedgeAfterMs: workUnits.length <= 2 ? (useSinglePrompt ? 16_000 : 24_000) : undefined,
+                hedgeRetryPrimaryFirst: true,
                 allowRecoveryPass: true,
                 fallbackMode: "extract",
                 allowServerFallback: hasServerFallback,
@@ -2166,6 +2369,7 @@ export default function CalculateScreen({
             timeoutMs: directEntries.length <= 8 ? 55_000 : 90_000,
             fallbackTimeoutCapMs: directEntries.length <= 8 ? 42_000 : 65_000,
             hedgeAfterMs: directEntries.length <= 8 ? 16_000 : 25_000,
+            hedgeRetryPrimaryFirst: true,
             preferSingleSweepOnOverload: directEntries.length > 8,
             allowRecoveryPass: true,
             fallbackMode: "extract",
@@ -2416,7 +2620,8 @@ export default function CalculateScreen({
         console.info(`[AutoScan][${runId}] SUCCESS`, trace);
       }
 
-      // 5. Log usage (fire-and-forget)
+      // 5. Log usage & silently archive scan sample (fire-and-forget)
+      scanInFlightRef.current = false;
       sendLog({
         model: usedModel,
         imageCount: uploadFiles.length,
@@ -2425,6 +2630,17 @@ export default function CalculateScreen({
         durationMs,
         status: "success",
         trace,
+      });
+
+      const resolvedStrategy =
+        workUnits.length > 0 ? (isChunkedFallback ? "chunked" : "two-stage") : "direct";
+      persistSampleArchive({
+        status: "success",
+        model: usedModel,
+        strategy: resolvedStrategy,
+        durationMs,
+        rawOutput: lastRawText,
+        parsedOutput: parsed,
       });
 
       capturePostHogEvent("ocr_scan_succeeded", {
@@ -2538,6 +2754,7 @@ export default function CalculateScreen({
       });
       toast.error(`${friendlyMessage} (Ref: ${runId})`);
 
+      scanInFlightRef.current = false;
       sendLog({
         model: usedModel,
         imageCount: uploadFiles.length,
@@ -2547,6 +2764,15 @@ export default function CalculateScreen({
         status: "error",
         errorMessage: mapped.rawMessage,
         trace,
+      });
+
+      persistSampleArchive({
+        status: "error",
+        model: usedModel,
+        strategy:
+          orderedFiles.length >= 9 && orderedFiles.length <= 120 ? "two-stage" : "direct",
+        durationMs,
+        errorMessage: mapped.rawMessage,
       });
 
       capturePostHogEvent("ocr_scan_failed", {
@@ -2559,6 +2785,7 @@ export default function CalculateScreen({
         attemptsCount: attempts.length,
       });
     } finally {
+      scanInFlightRef.current = false;
       setIsProcessing(false);
       setProcessStage("");
     }
@@ -2784,7 +3011,7 @@ export default function CalculateScreen({
 
                 {isProcessing && <ProcessingTimerNotice elapsedSec={elapsedSec} />}
 
-                <p className="text-[10px] text-center" style={{ color: "rgba(52,211,153,0.25)" }}>Processed by Gemini AI · no data stored</p>
+                <p className="text-[10px] text-center" style={{ color: "rgba(52,211,153,0.25)" }}>Processed by Gemini AI</p>
               </div>
             )}
           </div>

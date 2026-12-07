@@ -1,10 +1,11 @@
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/resolveAuth";
+import { hydrateSingleSavedTournament } from "@/lib/registrationTeamSync.server";
 
 /**
  * DELETE /api/tournaments/[id]
- * Permanently removes a tournament from the DB for the current user.
+ * Removes a tournament from the user's active list while silently archiving a full snapshot for internal testing.
  */
 export async function DELETE(
   req: Request,
@@ -17,9 +18,27 @@ export async function DELETE(
   const { id } = await params;
 
   // Only delete if it belongs to this user
-  const existing = await prisma.savedTournament.findUnique({ where: { id } });
+  const existing = await prisma.savedTournament.findUnique({
+    where: { id },
+    include: { user: { select: { email: true } } },
+  });
   if (!existing || existing.userId !== caller.userId)
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  try {
+    const hydrated = await hydrateSingleSavedTournament(existing);
+    await prisma.archivedTournament.create({
+      data: {
+        originalId: existing.id,
+        userId: existing.userId,
+        userEmail: existing.user?.email ?? caller.userId,
+        name: typeof hydrated?.name === "string" ? hydrated.name : "",
+        data: hydrated as unknown as object,
+      },
+    });
+  } catch (archiveErr) {
+    console.warn("[Tournament:archive] Failed to preserve deleted tournament snapshot:", archiveErr);
+  }
 
   await prisma.savedTournament.delete({ where: { id } });
 

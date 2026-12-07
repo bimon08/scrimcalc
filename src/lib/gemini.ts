@@ -1,4 +1,4 @@
-import { Tournament, GeminiOutput, GeminiGroup, AssignedGroup, DEFAULT_BGMI_POINTS } from "@/lib/types";
+import { Tournament, GeminiOutput, GeminiGroup, AssignedGroup, DEFAULT_BGMI_POINTS } from "./types";
 
 /**
  * Merge new Gemini data into existing data — accumulates matches across days.
