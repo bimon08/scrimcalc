@@ -4,6 +4,7 @@ import { Tournament, Team } from "@/lib/types";
 import { resolveAuth } from "@/lib/resolveAuth";
 import { uniqueSlug } from "@/lib/slugify";
 import { normalizePhoneKey } from "@/lib/phone";
+import { getOwnerTournamentPageDefaults } from "@/lib/ownerDefaults.server";
 import {
   applyTeamEditsToRegistrationsAndDehydrate,
   hydrateSavedTournaments,
@@ -141,6 +142,7 @@ export async function PUT(req: Request) {
   );
 
   // Auto-create TournamentPage for any tournament that doesn't have one yet
+  let ownerDefaults: Awaited<ReturnType<typeof getOwnerTournamentPageDefaults>> | null = null;
   for (const incoming of tournaments) {
     const existing = await prisma.tournamentPage.findUnique({
       where: { savedTournamentId: incoming.id },
@@ -148,6 +150,9 @@ export async function PUT(req: Request) {
     });
     if (!existing) {
       try {
+        if (!ownerDefaults) {
+          ownerDefaults = await getOwnerTournamentPageDefaults(caller.userId);
+        }
         const slug = await uniqueSlug(incoming.name || "tournament");
         await prisma.tournamentPage.create({
           data: {
@@ -160,6 +165,9 @@ export async function PUT(req: Request) {
             themeColor: "#8b5cf6",
             particleStyle: "sparks",
             isActive: true,
+            ...(ownerDefaults.fieldConfig ? { fieldConfig: ownerDefaults.fieldConfig } : {}),
+            ...(ownerDefaults.qrImageUrl ? { qrImageUrl: ownerDefaults.qrImageUrl } : {}),
+            ...(ownerDefaults.upiId ? { upiId: ownerDefaults.upiId } : {}),
           },
         });
       } catch { /* slug race condition or other — non-fatal */ }

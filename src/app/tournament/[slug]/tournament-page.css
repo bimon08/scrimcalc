@@ -11,7 +11,7 @@
 body:has(.tp-page) {
   padding-top: 0 !important;
   padding-bottom: 0 !important;
-  background: #fdf2f8 !important;
+  background: #f8f7fb !important;
 }
 
 body:has(.tp-page) > header,
@@ -43,7 +43,12 @@ body:has(.tp-page) nav.fixed {
   content: "";
   position: fixed;
   inset: 0;
-  background: rgba(255, 250, 252, 0.45);
+  background: linear-gradient(
+    180deg,
+    rgba(var(--tc-rgb, 236,72,153), 0.08) 0%,
+    rgba(255, 255, 255, 0.55) 45%,
+    rgba(var(--tc-rgb, 236,72,153), 0.06) 100%
+  );
   z-index: 0;
 }
 
@@ -97,11 +102,61 @@ body:has(.tp-page) nav.fixed {
   z-index: 2;
   max-width: 520px;
   margin: 0 auto;
-  padding: 48px 16px 40px;
+  padding: 28px 16px 40px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
+}
+
+/* ── Hero Header (compact header when no banner or clean page title) ── */
+.tp-hero-head {
+  width: 100%;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 2px;
+  animation: tp-popIn 0.5s cubic-bezier(0.22,1,0.36,1) both;
+}
+
+.tp-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--tc, #ec4899);
+  background: rgba(var(--tc-rgb, 236,72,153), 0.1);
+  border: 1px solid rgba(var(--tc-rgb, 236,72,153), 0.2);
+  padding: 4px 10px;
+  border-radius: 100px;
+}
+
+.tp-hero-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tc, #ec4899);
+}
+
+.tp-hero-title {
+  font-size: 24px;
+  font-weight: 900;
+  color: #111827;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.tp-hero-sub {
+  font-size: 13px;
+  font-weight: 500;
+  color: #6b7280;
+  margin: 0;
 }
 
 /* ── Loading / Error ── */
@@ -179,11 +234,12 @@ body:has(.tp-page) nav.fixed {
 .tp-info-bar {
   display: flex;
   align-items: center;
-  background: rgba(255,255,255,0.9);
+  background: rgba(255,255,255,0.92);
   border: 1px solid rgba(var(--tc-rgb, 236,72,153), 0.12);
   border-radius: 14px;
   padding: 10px 6px;
   box-shadow: 0 2px 12px rgba(var(--tc-rgb, 236,72,153), 0.08);
+  backdrop-filter: blur(8px);
   width: 100%;
   animation: tp-popIn 0.6s 0.1s cubic-bezier(0.22,1,0.36,1) both;
 }

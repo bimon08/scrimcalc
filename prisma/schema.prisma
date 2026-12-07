@@ -25,6 +25,8 @@ model User {
   rules           String[]  @default([])
   sharedCodes     String[]  @default([]) @map("shared_codes")
   defaultFieldConfig Json?  @map("default_field_config")
+  defaultQrImageUrl  String? @map("default_qr_image_url")
+  defaultUpiId       String? @map("default_upi_id")
   createdAt       DateTime  @default(now()) @map("created_at")
   wallets         Wallet[]
   savedTournaments SavedTournament[]

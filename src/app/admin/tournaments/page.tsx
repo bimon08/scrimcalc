@@ -314,6 +314,8 @@ function TournamentEditor({
   const [stateListStr, setStateListStr] = useState((initial?.stateList ?? DEFAULT_STATES).join(", "));
   const [upiId, setUpiId] = useState(initial?.upiId ?? "");
   const [qrImageUrl, setQrImageUrl] = useState(initial?.qrImageUrl ?? "");
+  const upiTouchedRef = useRef(false);
+  const qrTouchedRef = useRef(false);
   const [termsEligibility, setTermsEligibility] = useState(initial?.termsEligibility ?? "");
   const [termsDates, setTermsDates] = useState(initial?.termsDates ?? "");
   const [termsExtra, setTermsExtra] = useState(initial?.termsExtra ?? "");
@@ -333,6 +335,12 @@ function TournamentEditor({
       .then((d) => {
         if (d?.defaultFieldConfig && !fcTouchedRef.current) {
           setFieldConfig({ ...DEFAULT_FIELD_CONFIG, ...d.defaultFieldConfig });
+        }
+        if (d?.defaultQrImageUrl && !qrTouchedRef.current) {
+          setQrImageUrl(d.defaultQrImageUrl);
+        }
+        if (d?.defaultUpiId && !upiTouchedRef.current) {
+          setUpiId(d.defaultUpiId);
         }
       })
       .catch(() => {});
@@ -524,11 +532,11 @@ function TournamentEditor({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <p className={lbl}>UPI ID</p>
-              <input className={inp} style={inpStyle} placeholder="name@upi" value={upiId} onChange={e => setUpiId(e.target.value)} />
+              <input className={inp} style={inpStyle} placeholder="name@upi" value={upiId} onChange={e => { upiTouchedRef.current = true; setUpiId(e.target.value); }} />
             </div>
             <div>
               <p className={lbl}>QR Image URL</p>
-              <input className={inp} style={inpStyle} placeholder="/images/qr.jpg" value={qrImageUrl} onChange={e => setQrImageUrl(e.target.value)} />
+              <input className={inp} style={inpStyle} placeholder="/images/qr.jpg" value={qrImageUrl} onChange={e => { qrTouchedRef.current = true; setQrImageUrl(e.target.value); }} />
             </div>
           </div>
         </Section>

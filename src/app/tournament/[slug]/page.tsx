@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { Fragment, useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
 import { normalizePhoneKey } from "@/lib/phone";
@@ -1229,6 +1229,31 @@ export default function TournamentRegistrationPage() {
     );
   }
 
+  const cleanStr = (v: string | null | undefined) => (typeof v === "string" ? v.trim() : "");
+  const hasOtherHeaderStats = Boolean(
+    cleanStr(config.prizePool) || cleanStr(config.region) || cleanStr(config.deadline),
+  );
+  const infoBarItems = [
+    cleanStr(config.prizePool) ? { label: "Prize Pool", value: cleanStr(config.prizePool), gold: true } : null,
+    cleanStr(config.entryFee) && hasOtherHeaderStats
+      ? { label: "Entry Fee", value: cleanStr(config.entryFee) }
+      : null,
+    cleanStr(config.region) ? { label: "Region", value: cleanStr(config.region) } : null,
+    cleanStr(config.deadline) ? { label: "Deadline", value: cleanStr(config.deadline) } : null,
+  ].filter((item): item is { label: string; value: string; gold?: boolean } => item !== null);
+
+  const detailChips = [
+    cleanStr(config.gameMode),
+    cleanStr(config.dateRange),
+    cleanStr(config.eligibility),
+  ].filter(Boolean);
+
+  const descriptionText = cleanStr(config.description);
+  const eligibilityText = cleanStr(config.termsEligibility) || cleanStr(config.eligibility);
+  const termsExtraText = cleanStr(config.termsExtra);
+  const bonusText = cleanStr(config.bonusText);
+  const showAboutSection = Boolean(descriptionText || (cleanStr(config.prizePool) && bonusText) || eligibilityText || termsExtraText);
+
   return (
     <div
       className="tp-page"
@@ -1240,95 +1265,92 @@ export default function TournamentRegistrationPage() {
       <Particles style={config.particleStyle} color={config.themeColor} />
 
       <div className="tp-center">
-        {/* Banner */}
-        {config.bannerUrl && <LoadingImage src={config.bannerUrl} alt={config.name} className="tp-banner" />}
-
-        {/* Info Bar */}
-        <div className="tp-info-bar">
-          {config.prizePool && (
-            <>
-              <div className="tp-ib-item">
-                <span className="tp-ib-label">Prize Pool</span>
-                <span className="tp-ib-val gold">{config.prizePool}</span>
-              </div>
-              <div className="tp-ib-sep" />
-            </>
-          )}
-          {config.entryFee && (
-            <>
-              <div className="tp-ib-item">
-                <span className="tp-ib-label">Entry Fee</span>
-                <span className="tp-ib-val">{config.entryFee}</span>
-              </div>
-              <div className="tp-ib-sep" />
-            </>
-          )}
-          {config.region && (
-            <>
-              <div className="tp-ib-item">
-                <span className="tp-ib-label">Region</span>
-                <span className="tp-ib-val">{config.region}</span>
-              </div>
-              <div className="tp-ib-sep" />
-            </>
-          )}
-          {config.deadline && (
-            <div className="tp-ib-item">
-              <span className="tp-ib-label">Deadline</span>
-              <span className="tp-ib-val">{config.deadline}</span>
-            </div>
-          )}
-        </div>
-
-        {config.bonusText && <p className="tp-bonus">{config.bonusText}</p>}
-
-        {/* Quick Details */}
-        <div className="tp-details">
-          {config.gameMode && <div className="tp-fd-chip">{config.gameMode}</div>}
-          {config.dateRange && <div className="tp-fd-chip">{config.dateRange}</div>}
-          {config.eligibility && <div className="tp-fd-chip">{config.eligibility}</div>}
-        </div>
-
-        {/* About Section */}
-        <div className="tp-about">
-          <h2 className="tp-about-title">
-            {config.name} {config.subtitle && <span>{config.subtitle}</span>}
-          </h2>
-          {config.description && <p className="tp-about-text">{config.description}</p>}
-          <div className="tp-about-grid">
-            {config.prizePool && (
-              <div className="tp-about-item">
-                <span className="tp-about-icon">💰</span>
-                <div>
-                  <strong>Prize Pool</strong>
-                  <span>
-                    {config.prizePool}
-                    {config.bonusText ? ` ${config.bonusText}` : ""}
-                  </span>
-                </div>
-              </div>
-            )}
-            {config.eligibility && (
-              <div className="tp-about-item">
-                <span className="tp-about-icon">📍</span>
-                <div>
-                  <strong>Eligibility</strong>
-                  <span>{config.termsEligibility || config.eligibility}</span>
-                </div>
-              </div>
-            )}
-            {config.termsExtra && (
-              <div className="tp-about-item">
-                <span className="tp-about-icon">⚠️</span>
-                <div>
-                  <strong>Terms</strong>
-                  <span>{config.termsExtra}</span>
-                </div>
-              </div>
-            )}
+        {/* Banner or Clean Compact Header */}
+        {config.bannerUrl ? (
+          <LoadingImage src={config.bannerUrl} alt={config.name} className="tp-banner" />
+        ) : (
+          <div className="tp-hero-head">
+            <span className="tp-hero-badge">
+              <span className="tp-hero-dot" />
+              Registration Open
+            </span>
+            <h1 className="tp-hero-title">{config.name}</h1>
+            {cleanStr(config.subtitle) && <p className="tp-hero-sub">{cleanStr(config.subtitle)}</p>}
           </div>
-          <p className="tp-about-cta">Ready to dominate? Fill out the registration below accurately to secure your slot!</p>
-        </div>
+        )}
+
+        {/* Info Bar — only rendered when at least 1 stat exists */}
+        {infoBarItems.length > 0 && (
+          <div className="tp-info-bar">
+            {infoBarItems.map((item, idx) => (
+              <Fragment key={item.label}>
+                {idx > 0 && <div className="tp-ib-sep" />}
+                <div className="tp-ib-item">
+                  <span className="tp-ib-label">{item.label}</span>
+                  <span className={`tp-ib-val ${item.gold ? "gold" : ""}`}>{item.value}</span>
+                </div>
+              </Fragment>
+            ))}
+          </div>
+        )}
+
+        {bonusText && <p className="tp-bonus">{bonusText}</p>}
+
+        {/* Quick Details — only rendered when at least 1 chip exists */}
+        {detailChips.length > 0 && (
+          <div className="tp-details">
+            {detailChips.map((chip) => (
+              <div key={chip} className="tp-fd-chip">{chip}</div>
+            ))}
+          </div>
+        )}
+
+        {/* About Section — only rendered when tournament has rich details */}
+        {showAboutSection && (
+          <div className="tp-about">
+            {config.bannerUrl && (
+              <h2 className="tp-about-title">
+                {config.name} {cleanStr(config.subtitle) && <span>{cleanStr(config.subtitle)}</span>}
+              </h2>
+            )}
+            {descriptionText && <p className="tp-about-text">{descriptionText}</p>}
+            {(cleanStr(config.prizePool) || eligibilityText || termsExtraText) && (
+              <div className="tp-about-grid">
+                {cleanStr(config.prizePool) && (
+                  <div className="tp-about-item">
+                    <span className="tp-about-icon">💰</span>
+                    <div>
+                      <strong>Prize Pool</strong>
+                      <span>
+                        {cleanStr(config.prizePool)}
+                        {bonusText ? ` ${bonusText}` : ""}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {eligibilityText && (
+                  <div className="tp-about-item">
+                    <span className="tp-about-icon">📍</span>
+                    <div>
+                      <strong>Eligibility</strong>
+                      <span>{eligibilityText}</span>
+                    </div>
+                  </div>
+                )}
+                {termsExtraText && (
+                  <div className="tp-about-item">
+                    <span className="tp-about-icon">⚠️</span>
+                    <div>
+                      <strong>Terms</strong>
+                      <span>{termsExtraText}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <p className="tp-about-cta">Ready to dominate? Fill out the registration below accurately to secure your slot!</p>
+          </div>
+        )}
 
         {/* ── Form ── */}
         <div className="tp-card">
@@ -1752,30 +1774,30 @@ export default function TournamentRegistrationPage() {
         </div>
 
         {/* Terms */}
-        {(config.termsEligibility || config.termsDates || config.termsExtra) && (
+        {(cleanStr(config.termsEligibility) || cleanStr(config.termsDates) || termsExtraText) && (
           <div className="tp-terms">
-            {config.termsEligibility && (
+            {cleanStr(config.termsEligibility) && (
               <div className="tp-term-block">
                 <strong>Eligibility</strong>
-                <span>{config.termsEligibility}</span>
+                <span>{cleanStr(config.termsEligibility)}</span>
               </div>
             )}
-            {config.termsDates && (
+            {cleanStr(config.termsDates) && (
               <div className="tp-term-block">
                 <strong>Dates</strong>
-                <span>{config.termsDates}</span>
+                <span>{cleanStr(config.termsDates)}</span>
               </div>
             )}
-            {config.termsExtra && (
+            {termsExtraText && (
               <div className="tp-term-block">
                 <strong>Terms</strong>
-                <span>{config.termsExtra}</span>
+                <span>{termsExtraText}</span>
               </div>
             )}
           </div>
         )}
 
-        {config.footerText && <footer className="tp-foot">{config.footerText}</footer>}
+        {cleanStr(config.footerText) && <footer className="tp-foot">{cleanStr(config.footerText)}</footer>}
       </div>
 
       {/* ── Quick State Selection Popup (for returning saved squads missing State) ── */}

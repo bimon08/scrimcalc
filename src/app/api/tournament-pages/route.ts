@@ -1,9 +1,8 @@
 import { NextRequest } from "next/server";
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@root/auth";
 import { uniqueSlug } from "@/lib/slugify";
-import { normalizeFieldConfig } from "@/lib/registrationValidation";
+import { getOwnerTournamentPageDefaults } from "@/lib/ownerDefaults.server";
 
 /** Get the current user's ID + subscription status (active = admin OR unexpired sub/trial) */
 async function getActiveUser() {
@@ -68,18 +67,13 @@ export async function POST(req: NextRequest) {
     if (existing) return Response.json({ error: "Slug already exists" }, { status: 409 });
   }
 
-  let defaultFieldConfig: Prisma.InputJsonValue | undefined;
-  if (rest.fieldConfig === undefined) {
-    const ownerPrefs = await prisma.user.findUnique({
-      where: { id: user.id },
-      select: { defaultFieldConfig: true },
-    });
-    if (ownerPrefs?.defaultFieldConfig) {
-      defaultFieldConfig = normalizeFieldConfig(
-        ownerPrefs.defaultFieldConfig as Record<string, string>,
-      ) as unknown as Prisma.InputJsonValue;
-    }
-  }
+  const needsAnyDefault =
+    rest.fieldConfig === undefined ||
+    rest.qrImageUrl === undefined ||
+    rest.upiId === undefined;
+  const ownerDefaults = needsAnyDefault
+    ? await getOwnerTournamentPageDefaults(user.id)
+    : null;
 
   const page = await prisma.tournamentPage.create({
     data: {
@@ -87,7 +81,15 @@ export async function POST(req: NextRequest) {
       name,
       userId: user.id,
       savedTournamentId: savedTournamentId || null,
-      ...(defaultFieldConfig ? { fieldConfig: defaultFieldConfig } : {}),
+      ...(rest.fieldConfig === undefined && ownerDefaults?.fieldConfig
+        ? { fieldConfig: ownerDefaults.fieldConfig }
+        : {}),
+      ...(rest.qrImageUrl === undefined && ownerDefaults?.qrImageUrl
+        ? { qrImageUrl: ownerDefaults.qrImageUrl }
+        : {}),
+      ...(rest.upiId === undefined && ownerDefaults?.upiId
+        ? { upiId: ownerDefaults.upiId }
+        : {}),
       ...rest,
     },
   });
