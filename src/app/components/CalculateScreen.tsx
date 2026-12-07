@@ -7,10 +7,15 @@ import type { PaidPlanTier } from "@/lib/pricing";
 import { authFetch } from "@/lib/authFetch";
 import { capturePostHogEvent } from "@/lib/posthog";
 import {
+  generateCollageMatchGroupingPrompt,
   generateDirectPrompt,
   generateMatchGroupingPrompt,
   generateSingleMatchPrompt,
 } from "@/lib/prompt";
+import {
+  buildLeftPanelGroupingData,
+  type LeftPanelCollageBatch,
+} from "@/lib/ocrGrouping";
 import {
   RawGeminiOutput,
   buildImageChunks,
@@ -713,9 +718,8 @@ async function callGeminiWithFailover(opts: {
                       !badKeyIndices.has(k.keyIndex) &&
                       !triedModelKeyPairs.has(`${model}:${k.keyIndex}`),
                   );
-                // Retry primary on a second key only if the 503 failed fast; slow 503s escalate straight to backup
-                const shouldRetryPrimaryAnotherKey =
-                  hasAnotherHealthyKeyForPrimary && attemptDuration < 4000;
+                // Always give a second healthy key a chance on the primary model before escalating to backups
+                const shouldRetryPrimaryAnotherKey = hasAnotherHealthyKeyForPrimary;
 
                 if (
                   overloadedSet.size >= Math.max(Math.min(keyPool.length, 2), 1) ||
@@ -1868,6 +1872,8 @@ export default function CalculateScreen({
       const initialPrepTask = (async (): Promise<{
         upfrontFullItems: Array<PreparedPart | null> | null;
         thumbParts: GeminiInlinePart[] | null;
+        clientMatchGroups: number[][] | null;
+        collageBatches: LeftPanelCollageBatch[] | null;
       }> => {
         if (totalFiles <= 8) {
           const prepStart = Date.now();
@@ -1878,22 +1884,45 @@ export default function CalculateScreen({
             recordFullPrepared(idx, item);
           });
           prepMs += Date.now() - prepStart;
-          return { upfrontFullItems: fullList, thumbParts: null };
+          return { upfrontFullItems: fullList, thumbParts: null, clientMatchGroups: null, collageBatches: null };
         }
         if (shouldUseTwoStage) {
           const prepStart = Date.now();
+          try {
+            const grouped = await buildLeftPanelGroupingData(orderedFiles);
+            if (grouped.matchGroups) {
+              prepMs += Date.now() - prepStart;
+              return {
+                upfrontFullItems: null,
+                thumbParts: null,
+                clientMatchGroups: grouped.matchGroups,
+                collageBatches: null,
+              };
+            }
+            if (grouped.collages.length === 1) {
+              prepMs += Date.now() - prepStart;
+              return {
+                upfrontFullItems: null,
+                thumbParts: null,
+                clientMatchGroups: null,
+                collageBatches: grouped.collages,
+              };
+            }
+          } catch {
+            // Fall through to standard thumbnail grouping
+          }
           const thumbs: GeminiInlinePart[] = new Array(totalFiles);
           await runConcurrentRange(totalFiles, PREP_CONCURRENCY, async (idx) => {
             thumbs[idx] = await prepareThumbPart(orderedFiles[idx]);
           });
           prepMs += Date.now() - prepStart;
-          return { upfrontFullItems: null, thumbParts: thumbs };
+          return { upfrontFullItems: null, thumbParts: thumbs, clientMatchGroups: null, collageBatches: null };
         }
-        return { upfrontFullItems: null, thumbParts: null };
+        return { upfrontFullItems: null, thumbParts: null, clientMatchGroups: null, collageBatches: null };
       })();
 
       const [currentConfig, initialPrepResult] = await Promise.all([configTask, initialPrepTask]);
-      let { upfrontFullItems, thumbParts } = initialPrepResult;
+      let { upfrontFullItems, thumbParts, clientMatchGroups, collageBatches } = initialPrepResult;
       const hasServerFallback = Boolean(currentConfig.hasServerFallback);
       const rawKeyPool: OcrKeyEntry[] = Array.isArray(currentConfig.keys)
         ? currentConfig.keys.filter((k) => Boolean(k.key))
@@ -2101,19 +2130,28 @@ export default function CalculateScreen({
       let lastUsageMeta: unknown;
       let lastRawText = "";
 
-      let matchGroups: number[][] | null = null;
+      let matchGroups: number[][] | null = clientMatchGroups;
 
-      if (shouldUseTwoStage && thumbParts) {
-        setProcessStage("Analyzing screenshots…");
-        const groupingParts: GeminiContentPart[] = [
-          { text: generateMatchGroupingPrompt(totalFiles) },
-        ];
-        thumbParts.forEach((thumb, idx) => {
-          groupingParts.push({ text: `Image ${idx}:` });
-          groupingParts.push(thumb);
+      if (matchGroups) {
+        recordDevEvent("grouping_client_resolved", {
+          matchCount: matchGroups.length,
+          groups: matchGroups,
         });
-        // Release thumbnail array right after constructing request parts
+      } else if (shouldUseTwoStage && (collageBatches?.length || thumbParts)) {
+        setProcessStage("Analyzing screenshots…");
+        const useCollage = Boolean(collageBatches && collageBatches.length === 1);
+        const groupingParts: GeminiContentPart[] = useCollage
+          ? [
+              { text: generateCollageMatchGroupingPrompt(totalFiles, collageBatches![0].tileIndices) },
+              collageBatches![0].part,
+            ]
+          : [
+              { text: generateMatchGroupingPrompt(totalFiles) },
+              ...(thumbParts ?? []).flatMap((thumb, idx) => [{ text: `Image ${idx}:` }, thumb]),
+            ];
+        // Release grouping image buffers right after constructing request parts
         thumbParts = null;
+        collageBatches = null;
 
         // Pre-encode Stage 2 full images in parallel with Stage 1 grouping so Stage 2 starts with ~0ms prep wait
         if (totalFiles <= 36) {
@@ -2125,13 +2163,13 @@ export default function CalculateScreen({
         try {
           const grpRes = await callGeminiWithFailover({
             runId,
-            label: "grouping",
+            label: useCollage ? "grouping-collage" : "grouping",
             parts: groupingParts,
-            thinkingLevel: (m) => resolveOcrThinkingLevel(m, "grouping"),
+            thinkingLevel: (m) => (useCollage ? "MEDIUM" : resolveOcrThinkingLevel(m, "grouping")),
             maxOutputTokens: totalFiles > 40 ? 4096 : 2048,
-            timeoutMs: totalFiles > 50 ? 42_000 : 30_000,
-            fallbackTimeoutCapMs: totalFiles > 50 ? 35_000 : 24_000,
-            hedgeAfterMs: 12_000,
+            timeoutMs: useCollage ? 25_000 : totalFiles > 50 ? 42_000 : 30_000,
+            fallbackTimeoutCapMs: useCollage ? 20_000 : totalFiles > 50 ? 35_000 : 24_000,
+            hedgeAfterMs: useCollage ? 10_000 : 12_000,
             hedgeRetryPrimaryFirst: true,
             allowRecoveryPass: false,
             maxKeyRoundsOverride: 1,
@@ -2162,6 +2200,7 @@ export default function CalculateScreen({
           matchGroups = validateMatchGroups(grpParsed.parsed?.matches, totalFiles);
           recordDevEvent("grouping_result", {
             valid: Boolean(matchGroups),
+            usedCollage: useCollage,
             matchCount: matchGroups?.length ?? 0,
             groups: matchGroups,
           });
@@ -2226,8 +2265,8 @@ export default function CalculateScreen({
             : "Extracting scores…",
         );
         const unitOutputs: RawGeminiOutput[][] = Array.from({ length: workUnits.length }, () => []);
-        // Match active upload workers to key pool capacity (2 keys -> 2 workers) so mobile clients do not starve sockets
-        const concurrency = Math.min(workUnits.length, keyPool.length >= 2 ? Math.min(keyPool.length, 3) : 1);
+        // Run up to 4 match workers across the key pool so a 4-match scrim finishes in a single parallel wave
+        const concurrency = Math.min(workUnits.length, keyPool.length >= 2 ? Math.min(keyPool.length * 2, 4) : 1);
         let cursor = 0;
         let completedUnits = 0;
 

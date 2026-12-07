@@ -16,6 +16,7 @@ import { useSubscription } from "./hooks/useSubscription";
 import {
   createTournament,
   deletePastTeam,
+  deletePastTeams,
   normalizePastTeamKey,
   parsePointCalcFile,
   updatePastTeamEntry,
@@ -776,6 +777,14 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
             deletePastTeam(pt.name);
             setPastTeams((prev) =>
               prev.filter((p) => normalizePastTeamKey(p.name) !== normalizePastTeamKey(pt.name)),
+            );
+          }}
+          onDeletePastTeams={(pts) => {
+            const names = pts.map((p) => p.name);
+            const keys = new Set(names.map(normalizePastTeamKey).filter(Boolean));
+            deletePastTeams(names);
+            setPastTeams((prev) =>
+              prev.filter((p) => !keys.has(normalizePastTeamKey(p.name))),
             );
           }}
           onUpdatePastTeam={(pt) => {

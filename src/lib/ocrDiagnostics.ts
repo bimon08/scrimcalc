@@ -1,7 +1,7 @@
-// Ordered fastest/cleanest first across observed latency & 503 reliability; Google-recommended 3.5-flash-lite + legacy 3.x backups follow
+// Ordered fastest/most reliable first across scrim-hour latency & accuracy; gemini-3-flash-preview & backups follow
 export const OCR_MODELS = [
-  "gemini-3-flash-preview",
   "gemini-3.5-flash-lite",
+  "gemini-3-flash-preview",
   "gemini-3.1-flash-lite",
   "gemini-3.1-flash-lite-preview",
   "gemini-3.8-flash",

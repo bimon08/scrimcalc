@@ -2,6 +2,7 @@ import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   deletePastTeam,
+  deletePastTeams,
   getDeletedPastTeamKeys,
   loadPastTeams,
   syncPastTeamsFromTournaments,
@@ -115,5 +116,30 @@ describe("past teams pool & deletion persistence", () => {
     const updated = updatePastTeamEntry({ name: "Team Beta", players: ["P2", "P3"] });
     assert.deepEqual(updated, [{ name: "Team Beta", players: ["P2", "P3"] }]);
     assert.deepEqual(loadPastTeams(), [{ name: "Team Beta", players: ["P2", "P3"] }]);
+  });
+
+  it("bulk deletes selected or all past teams and keeps them deleted across resyncs", () => {
+    const t1 = makeTournament({
+      teams: [
+        { id: "a", name: "Team Alpha", players: ["P1"] },
+        { id: "b", name: "Team Beta", players: ["P2"] },
+        { id: "c", name: "Team Gamma", players: ["P3"] },
+      ],
+    });
+    syncPastTeamsFromTournaments([t1]);
+
+    const afterSelectedDelete = deletePastTeams(["  team alpha ", "TEAM GAMMA"]);
+    assert.deepEqual(afterSelectedDelete.map((t) => t.name), ["Team Beta"]);
+    assert.equal(getDeletedPastTeamKeys().has("team alpha"), true);
+    assert.equal(getDeletedPastTeamKeys().has("team gamma"), true);
+
+    assert.deepEqual(
+      syncPastTeamsFromTournaments([t1]).map((t) => t.name),
+      ["Team Beta"],
+    );
+
+    const afterDeleteAll = deletePastTeams(["Team Beta"]);
+    assert.deepEqual(afterDeleteAll, []);
+    assert.deepEqual(syncPastTeamsFromTournaments([t1]), []);
   });
 });

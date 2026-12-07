@@ -307,16 +307,25 @@ export function clearDeletedPastTeam(name: string): void {
   saveDeletedPastTeamKeys(keys);
 }
 
+/** Remove one or more teams from the past teams pool and remember deletion so tournament sync won't restore them */
+export function deletePastTeams(names: readonly string[]): PastTeam[] {
+  const keysToDelete = new Set(names.map(normalizePastTeamKey).filter(Boolean));
+  const existing = loadPastTeams();
+  if (keysToDelete.size === 0) return existing;
+
+  const updated = existing.filter(t => !keysToDelete.has(normalizePastTeamKey(t.name)));
+  savePastTeams(updated);
+
+  const deletedKeys = getDeletedPastTeamKeys();
+  keysToDelete.forEach(k => deletedKeys.add(k));
+  saveDeletedPastTeamKeys(deletedKeys);
+
+  return updated;
+}
+
 /** Remove a team from the past teams pool and remember deletion so tournament sync won't restore it */
 export function deletePastTeam(name: string): PastTeam[] {
-  const key = normalizePastTeamKey(name);
-  const existing = loadPastTeams();
-  const updated = key
-    ? existing.filter(t => normalizePastTeamKey(t.name) !== key)
-    : existing;
-  savePastTeams(updated);
-  if (key) markPastTeamDeleted(name);
-  return updated;
+  return deletePastTeams([name]);
 }
 
 /** Update an existing entry in the past teams pool */

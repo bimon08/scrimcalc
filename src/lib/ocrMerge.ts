@@ -265,6 +265,92 @@ function normPlayer(s: string): string {
     .trim();
 }
 
+const LATIN_CONFUSABLES: Record<string, string> = {
+  đ: "d",
+  ð: "d",
+  ø: "o",
+  ł: "l",
+  ß: "s",
+  æ: "ae",
+  œ: "oe",
+  þ: "th",
+};
+
+function asciiSkeleton(s: string): string {
+  return s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[đðøłßæœþ]/g, (ch) => LATIN_CONFUSABLES[ch] ?? ch)
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function nonAsciiCharSet(s: string): Set<string> {
+  const out = new Set<string>();
+  for (const ch of Array.from(s.normalize("NFKC"))) {
+    if (!/[\s\x00-\x7F]/.test(ch)) {
+      out.add(ch);
+    }
+  }
+  return out;
+}
+
+function shareStrongCjkOrSymbolOverlap(a: string, b: string): boolean {
+  const setA = nonAsciiCharSet(a);
+  const setB = nonAsciiCharSet(b);
+  const minSize = Math.min(setA.size, setB.size);
+  if (minSize < 2) return false;
+  let shared = 0;
+  for (const ch of setA) {
+    if (setB.has(ch)) shared++;
+  }
+  return shared >= 2 && shared / minSize >= 0.5;
+}
+
+function isDecorativeConfusableMatch(rawName: string, candidate: string): boolean {
+  const normRaw = normPlayer(rawName);
+  const normCand = normPlayer(candidate);
+  if (normRaw && normRaw === normCand) return true;
+
+  const skelRaw = asciiSkeleton(rawName);
+  const skelCand = asciiSkeleton(candidate);
+  if (skelRaw.length >= 3 && skelRaw === skelCand) return true;
+
+  // Handle single non-ASCII glyph misread as a Latin diacritic (e.g. 乛LM10 -> şLM10, NØI・ĀYŪB -> NØI・ĀYŠB)
+  const bothHaveNonAscii = /[^\x00-\x7F]/.test(rawName) && /[^\x00-\x7F]/.test(candidate);
+  if (bothHaveNonAscii) {
+    if (
+      Math.min(skelRaw.length, skelCand.length) >= 4 &&
+      Math.abs(skelRaw.length - skelCand.length) === 1 &&
+      (skelRaw.includes(skelCand) || skelCand.includes(skelRaw))
+    ) {
+      return true;
+    }
+    if (
+      Math.min(skelRaw.length, skelCand.length) >= 5 &&
+      !/\d/.test(skelRaw.slice(-1)) &&
+      !/\d/.test(skelCand.slice(-1)) &&
+      editDistanceWithin(skelRaw, skelCand, 1)
+    ) {
+      return true;
+    }
+  }
+
+  if (skelRaw.length < 3 && skelCand.length < 3) {
+    return shareStrongCjkOrSymbolOverlap(rawName, candidate);
+  }
+  return false;
+}
+
+function sharesAnyNonAsciiChar(a: string, b: string): boolean {
+  const setA = nonAsciiCharSet(a);
+  const setB = nonAsciiCharSet(b);
+  for (const ch of setA) {
+    if (setB.has(ch)) return true;
+  }
+  return false;
+}
+
 interface SingleMatchSlice {
   entries: Array<{
     group: string;
@@ -574,6 +660,82 @@ export function mergeSingleMatchOcrResults(
     }
   }
 
+  // 2b. Strip edge-bleed player rows appearing in two adjacent positions of the same match
+  const teamRosterByKey = new Map<string, string[]>();
+  for (const team of registeredTeams) {
+    teamRosterByKey.set(normKey(team.name), team.players ?? []);
+  }
+  const rosterOwnsPlayer = (entry: SingleMatchEntry, playerName: string): boolean => {
+    const directRoster = teamRosterByKey.get(normKey(entry.group));
+    if (directRoster && directRoster.some((rp) => isDecorativeConfusableMatch(playerName, rp))) {
+      return true;
+    }
+    return false;
+  };
+  const inferTeamKeyForEntry = (entry: SingleMatchEntry): string | undefined => {
+    const directKey = normKey(entry.group);
+    if (teamRosterByKey.has(directKey)) return directKey;
+    const entryPlayers = Object.keys(entry.playerKills);
+    let bestKey: string | undefined;
+    let bestHits = 0;
+    for (const [tk, roster] of teamRosterByKey.entries()) {
+      let hits = 0;
+      for (const ep of entryPlayers) {
+        if (roster.some((rp) => isDecorativeConfusableMatch(ep, rp))) hits++;
+      }
+      if (hits > bestHits) {
+        bestHits = hits;
+        bestKey = tk;
+      }
+    }
+    return bestHits > 0 ? bestKey : undefined;
+  };
+  const rosterOwnsByInferred = (entry: SingleMatchEntry, playerName: string): boolean => {
+    if (rosterOwnsPlayer(entry, playerName)) return true;
+    const inferred = inferTeamKeyForEntry(entry);
+    if (!inferred) return false;
+    const roster = teamRosterByKey.get(inferred) ?? [];
+    return roster.some((rp) => isDecorativeConfusableMatch(playerName, rp));
+  };
+
+  for (const slice of coalescedSlices) {
+    for (let i = 0; i < slice.entries.length; i++) {
+      for (let j = i + 1; j < slice.entries.length; j++) {
+        const a = slice.entries[i];
+        const b = slice.entries[j];
+        if (Math.abs(a.position - b.position) !== 1) continue;
+
+        const aNames = Object.keys(a.playerKills);
+        const bNames = Object.keys(b.playerKills);
+        for (const pA of aNames) {
+          const matchingB = bNames.find((pB) => isDecorativeConfusableMatch(pA, pB));
+          if (!matchingB) continue;
+
+          const aOwns = rosterOwnsByInferred(a, pA);
+          const bOwns = rosterOwnsByInferred(b, matchingB);
+          const dropFrom =
+            bOwns && !aOwns
+              ? "a"
+              : aOwns && !bOwns
+                ? "b"
+                : aNames.length > 4 && bNames.length <= 4
+                  ? "a"
+                  : bNames.length > 4 && aNames.length <= 4
+                    ? "b"
+                    : null;
+
+          if (dropFrom === "a") {
+            delete a.playerKills[pA];
+            a.players = a.players.filter((p) => p !== pA);
+          } else if (dropFrom === "b") {
+            delete b.playerKills[matchingB];
+            b.players = b.players.filter((p) => p !== matchingB);
+          }
+        }
+      }
+    }
+  }
+
   // 3. Merge groups across matches 1..M
   const mergedGroups: RawGeminiGroup[] = [];
   const registeredGroupIndex = new Map<string, number>();
@@ -851,6 +1013,91 @@ export function mergeSingleMatchOcrResults(
     absorbedUnmatchedIndices.size > 0
       ? mergedGroups.filter((_, idx) => !absorbedUnmatchedIndices.has(idx))
       : mergedGroups;
+
+  // 5. Canonicalize OCR symbol-drift player names to registered roster or dominant spelling across matches
+  const rosterPlayersByGroup = new Map<string, string[]>();
+  for (const team of registeredTeams) {
+    rosterPlayersByGroup.set(normKey(team.name), team.players ?? []);
+  }
+
+  for (const group of finalGroups) {
+    const roster = rosterPlayersByGroup.get(normKey(group.group)) ?? [];
+
+    // Count spelling frequency across matches to pick stable dominant fallback for unregistered players
+    const spellingCounts = new Map<string, number>();
+    for (const m of group.matches) {
+      for (const p of Object.keys(m.playerKills ?? {})) {
+        spellingCounts.set(p, (spellingCounts.get(p) ?? 0) + 1);
+      }
+    }
+    const dominantCandidates = Array.from(spellingCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name]) => name);
+
+    const resolveCanonicalForMatch = (rawName: string, usedInMatch: Set<string>): string => {
+      // Exact roster hit first
+      const exactRoster = roster.find((rp) => rp === rawName);
+      if (exactRoster) return exactRoster;
+
+      // Exact/normPlayer hit in roster
+      const normRaw = normPlayer(rawName);
+      if (normRaw) {
+        const normRoster = roster.find((rp) => normPlayer(rp) === normRaw);
+        if (normRoster) return normRoster;
+      }
+
+      // Unique decorative/symbol confusable hit against unused roster players
+      const unusedRoster = roster.filter((rp) => !usedInMatch.has(rp));
+      const rosterMatches = unusedRoster.filter((rp) => isDecorativeConfusableMatch(rawName, rp));
+      if (rosterMatches.length === 1) return rosterMatches[0];
+
+      // Pure CJK/symbol name fallback when only one unused non-ASCII roster player shares a glyph
+      if (asciiSkeleton(rawName).length === 0) {
+        const cjkRosterMatches = unusedRoster.filter(
+          (rp) => asciiSkeleton(rp).length === 0 && sharesAnyNonAsciiChar(rawName, rp),
+        );
+        if (cjkRosterMatches.length === 1) return cjkRosterMatches[0];
+      }
+
+      // Dominant cross-match spelling unification for unregistered/sub players
+      const dominantMatches = dominantCandidates.filter(
+        (dc) =>
+          dc !== rawName &&
+          !usedInMatch.has(dc) &&
+          asciiSkeleton(dc).length >= 3 &&
+          asciiSkeleton(dc) === asciiSkeleton(rawName),
+      );
+      if (dominantMatches.length === 1) return dominantMatches[0];
+
+      return rawName;
+    };
+
+    const allCanonicalPlayers: string[] = [];
+    for (const m of group.matches) {
+      const entries = Object.entries(m.playerKills ?? {});
+      const usedInMatch = new Set<string>();
+      // Reserve exact roster matches first so two players never steal each other's canonical name
+      for (const [p] of entries) {
+        const exact = roster.find((rp) => rp === p || (normPlayer(p) && normPlayer(rp) === normPlayer(p)));
+        if (exact) usedInMatch.add(exact);
+      }
+      const nextKills: Record<string, number> = {};
+      for (const [rawName, kills] of entries) {
+        const canonical = resolveCanonicalForMatch(rawName, usedInMatch);
+        usedInMatch.add(canonical);
+        nextKills[canonical] =
+          nextKills[canonical] === undefined ? kills : Math.max(nextKills[canonical], kills);
+        if (!allCanonicalPlayers.includes(canonical)) allCanonicalPlayers.push(canonical);
+      }
+      m.playerKills = nextKills;
+    }
+
+    for (const p of group.players) {
+      const canonical = resolveCanonicalForMatch(p, new Set());
+      if (!allCanonicalPlayers.includes(canonical)) allCanonicalPlayers.push(canonical);
+    }
+    group.players = allCanonicalPlayers;
+  }
 
   return {
     matches_detected: coalescedSlices.length,

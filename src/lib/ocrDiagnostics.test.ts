@@ -162,7 +162,7 @@ describe("ocrDiagnostics", () => {
   });
 
   it("picks per-model thinking budgets tuned for speed and accuracy", () => {
-    assert.equal(OCR_MODELS[0], "gemini-3-flash-preview");
+    assert.equal(OCR_MODELS[0], "gemini-3.5-flash-lite");
     assert.ok(OCR_MODELS.includes("gemini-3.1-flash-lite"));
     assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite", "extract"), "MEDIUM");
     assert.equal(resolveOcrThinkingLevel("gemini-3.5-flash-lite", "extract"), "MEDIUM");

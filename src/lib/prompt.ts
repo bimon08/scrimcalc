@@ -74,7 +74,8 @@ const SHARED_SCOREBOARD_RULES = `BGMI SCOREBOARD LAYOUT:
 - RIGHT PANEL: Positions #3–#25 in separate blocks, each block has a position badge (#3, #4, ...) + player rows
 - Each player row: "[PlayerName]    [N finishes]" — the integer immediately BEFORE "finishes" is their KILL COUNT
 - Players in the same position block = teammates (max 4 per squad)
-- Multiple screenshots show different scroll offsets of the scoreboard. Read EVERY position block visible, including partially visible ones at edges, and deduplicate overlapping blocks across screenshots of the same match.
+- Multiple screenshots show different scroll offsets of the scoreboard. Read every complete or numbered position block visible, and deduplicate overlapping blocks across screenshots of the same match.
+- EDGE-BLEED GUARD: Never attach a clipped player row below a horizontal divider line to the block above it if that lower block's position number badge is cut off below the frame — another screenshot covers that lower position block in full.
 
 DIGIT READING — CRITICAL FOR 100% ACCURACY:
 - Read every "N finishes" digit individually by its exact shape:
@@ -98,12 +99,31 @@ export function generateMatchGroupingPrompt(imageCount: number): string {
 Screenshots from the same match show the SAME #1 team and #2 team on the LEFT PANEL with the SAME player names and kill numbers.
 
 GROUPING RULES:
-1. Check EVERY screenshot Image 0..${imageCount - 1} carefully by reading the #1 team's player names and finishes on its LEFT PANEL.
-2. Put screenshots with the exact same #1/#2 teams and scores in the same match entry. Preserve match order (Match 1, Match 2, ...).
+1. Check EVERY screenshot Image 0..${imageCount - 1} carefully by reading BOTH the #1 team AND #2 team player names and finishes on its LEFT PANEL (different matches can have the same #1 team).
+2. Put screenshots with the exact same #1 AND #2 teams and scores in the same match entry. Preserve match order (Match 1, Match 2, ...).
 3. Include EVERY index 0..${imageCount - 1} in exactly ONE match entry. Never skip or duplicate an index.
 
 Return ONLY valid COMPACT JSON:
-{"matches":[{"top1":"#1 first player name + finishes","indices":[0,1,2]}]}`;
+{"matches":[{"top1":"#1 first player name + finishes","top2":"#2 first player name + finishes","indices":[0,1,2]}]}`;
+}
+
+/**
+ * Prompt for Stage 1 single-collage match grouping when client-side pixel clustering is inconclusive.
+ */
+export function generateCollageMatchGroupingPrompt(
+  totalImages: number,
+  tileIndices: number[],
+): string {
+  const firstIdx = tileIndices[0] ?? 0;
+  const lastIdx = tileIndices[tileIndices.length - 1] ?? totalImages - 1;
+  return `This single collage shows ${tileIndices.length} BGMI scoreboard left-panel crops in a grid, labeled #${firstIdx} through #${lastIdx} in yellow badges.
+Each tile shows BOTH the #1 squad (top, gold crown) AND the #2 squad (bottom, "2") for one screenshot.
+CRITICAL: Two different matches can have the SAME #1 team! Two tiles belong to the SAME match ONLY if BOTH:
+1) ALL #1 player names and kill numbers match, AND
+2) ALL #2 player names and kill numbers match.
+Check every single tile #${firstIdx} through #${lastIdx} carefully.
+Group all ${tileIndices.length} indices (${tileIndices.join(",")}) by match in order, with each index appearing exactly once.
+Return ONLY valid COMPACT JSON: {"matches":[{"top1":"#1 first player + finishes","top2":"#2 first player + finishes","indices":[${firstIdx}]}]}`;
 }
 
 /**

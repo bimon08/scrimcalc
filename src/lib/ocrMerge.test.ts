@@ -502,4 +502,69 @@ describe("ocrMerge", () => {
     assert.equal(pnarKills, 11);
     assert.equal(Object.keys(pnar?.matches[0].playerKills ?? {}).length, 4);
   });
+
+  it("strips adjacent edge-bleed players and unifies symbol-drift spellings without merging distinct players", () => {
+    const teams: Team[] = [
+      { id: "t-t2k", name: "t2k", players: ["T2K CHeeTah", "M4MARIT'"] },
+      { id: "t-lmb", name: "Lmb", players: ["MxDUH", "SCOOBY Doo", "xParaboY", "M×F×W×"] },
+      { id: "t-mrk", name: "MRK ESPORTS", players: ["MRK々FRED", "MRK٭NIKKYBOY"] },
+      { id: "t-heal", name: "HEALING", players: ["亗AXEツ", "乛LM10×͜×"] },
+      { id: "t-nong", name: "NONGSHIM", players: ["爪尺孔ㄥ凵", "FAaaaaahz"] },
+      { id: "t-tac", name: "Tactical sports", players: ["NØI・ĀYŪB"] },
+    ];
+
+    const m1: RawGeminiOutput = {
+      matches_detected: 1,
+      groups: [
+        {
+          group: "MRK ESPORTS",
+          players: ["MRK⁕FRED", "MRK⛄NIKKYBOY"],
+          matches: [{ match: 1, position: 8, playerKills: { "MRK⁕FRED": 2, "MRK⛄NIKKYBOY": 1 } }],
+        },
+        {
+          group: "HEALING",
+          players: ["╜AXEツ", "şLM10×◝×"],
+          matches: [{ match: 1, position: 6, playerKills: { "╜AXEツ": 1, "şLM10×◝×": 3 } }],
+        },
+        {
+          group: "NONGSHIM",
+          players: ["㋟尺孜ㄭㄯ", "FAaaaaahha"],
+          matches: [{ match: 1, position: 11, playerKills: { "㋟尺孜ㄭㄯ": 0, FAaaaaahha: 1 } }],
+        },
+        {
+          group: "Tactical sports",
+          players: ["NØI・ĀYŠB"],
+          matches: [{ match: 1, position: 2, playerKills: { "NØI・ĀYŠB": 0 } }],
+        },
+        {
+          group: "t2k",
+          players: ["T2K CHeeTah", "M4MARIT'", "MxDUH"],
+          matches: [{ match: 1, position: 14, playerKills: { "T2K CHeeTah": 1, "M4MARIT'": 0, MxDUH: 0 } }],
+        },
+        {
+          group: "Lmb",
+          players: ["MxDUH", "SCOOBY Doo", "xParaboY", "M×F×W×"],
+          matches: [{ match: 1, position: 15, playerKills: { MxDUH: 0, "SCOOBY Doo": 1, xParaboY: 0, "M×F×W×": 0 } }],
+        },
+      ],
+    };
+
+    const merged = mergeSingleMatchOcrResults([m1], teams);
+
+    const t2k = merged.groups.find((g) => g.group === "t2k");
+    assert.deepEqual(t2k?.matches[0].playerKills, { "T2K CHeeTah": 1, "M4MARIT'": 0 });
+    assert.ok(!t2k?.players.includes("MxDUH"));
+
+    const mrk = merged.groups.find((g) => g.group === "MRK ESPORTS");
+    assert.deepEqual(mrk?.matches[0].playerKills, { "MRK々FRED": 2, "MRK٭NIKKYBOY": 1 });
+
+    const heal = merged.groups.find((g) => g.group === "HEALING");
+    assert.deepEqual(heal?.matches[0].playerKills, { "亗AXEツ": 1, "乛LM10×͜×": 3 });
+
+    const nong = merged.groups.find((g) => g.group === "NONGSHIM");
+    assert.deepEqual(nong?.matches[0].playerKills, { "爪尺孔ㄥ凵": 0, FAaaaaahha: 1 });
+
+    const tac = merged.groups.find((g) => g.group === "Tactical sports");
+    assert.deepEqual(tac?.matches[0].playerKills, { "NØI・ĀYŪB": 0 });
+  });
 });
