@@ -162,12 +162,12 @@ describe("ocrDiagnostics", () => {
   });
 
   it("picks per-model thinking budgets tuned for speed and accuracy", () => {
-    assert.equal(OCR_MODELS[0], "gemini-3.5-flash-lite");
-    assert.ok(OCR_MODELS.includes("gemini-3.1-flash-lite"));
-    assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite", "extract"), "MEDIUM");
+    assert.equal(OCR_MODELS[0], "gemini-3.1-flash-lite");
+    assert.ok(OCR_MODELS.includes("gemini-3.5-flash-lite"));
+    assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite", "extract"), "LOW");
     assert.equal(resolveOcrThinkingLevel("gemini-3.5-flash-lite", "extract"), "MEDIUM");
-    assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite-preview", "extract"), "MEDIUM");
-    assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite", "grouping"), "MEDIUM");
+    assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite-preview", "extract"), "LOW");
+    assert.equal(resolveOcrThinkingLevel("gemini-3.1-flash-lite", "grouping"), "LOW");
     assert.equal(resolveOcrThinkingLevel("gemini-3-flash-preview", "grouping"), "LOW");
     assert.equal(resolveOcrThinkingLevel("gemini-3-flash-preview", "extract"), "LOW");
     assert.equal(resolveOcrThinkingLevel("gemini-3.8-flash", "grouping"), "LOW");

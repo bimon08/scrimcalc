@@ -53,6 +53,20 @@ describe("ocrMerge", () => {
     );
     assert.equal(trailingSecondObj.jsonRepaired, true);
     assert.equal(trailingSecondObj.parsed.groups[0].group, "Medicine");
+
+    // Recovers from invalid \u or backslash escapes (e.g. decorative clan glyph mis-escaped by Gemini)
+    const badUnicodeEscape = parseGeminiJson(
+      '{"matches_detected":1,"groups":[{"group":"EST","players":["P\\u12G"],"matches":[{"match":1,"position":1,"playerKills":{"P\\u12G":3}}]}]}',
+    );
+    assert.equal(badUnicodeEscape.jsonRepaired, true);
+    assert.equal(badUnicodeEscape.parsed.groups[0].players[0], "P\\u12G");
+
+    // Preserves valid \uXXXX and escaped backslashes when repairing another invalid escape
+    const mixedEscapes = parseGeminiJson(
+      '{"matches_detected":1,"groups":[{"group":"EST","players":["\\u0041\\\\B\\d"],"matches":[{"match":1,"position":1,"playerKills":{"\\u0041\\\\B\\d":2}}]}]}',
+    );
+    assert.equal(mixedEscapes.jsonRepaired, true);
+    assert.equal(mixedEscapes.parsed.groups[0].players[0], "A\\B\\d");
   });
 
   it("merges multiple matches and isolates unrelated unmatched letters", () => {

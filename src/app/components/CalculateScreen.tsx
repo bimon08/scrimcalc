@@ -2309,8 +2309,9 @@ export default function CalculateScreen({
             : "Extracting scores…",
         );
         const unitOutputs: RawGeminiOutput[][] = Array.from({ length: workUnits.length }, () => []);
-        // Keep at most 1 active worker per API key (capped at 3) to avoid simultaneous 503 bursts on the same key
-        const concurrency = Math.min(workUnits.length, Math.max(Math.min(keyPool.length, 3), 1));
+        // Run up to 2 staggered workers per API key (capped at 4) so 4-match scans finish in 1 parallel wave
+        const maxParallelWorkers = keyPool.length > 0 ? Math.min(keyPool.length * 2, 4) : 1;
+        const concurrency = Math.min(workUnits.length, maxParallelWorkers);
         let cursor = 0;
         let completedUnits = 0;
 

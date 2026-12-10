@@ -125,7 +125,18 @@ export function repairTruncatedJson(jsonStr: string): string {
   return s;
 }
 
-/** Parse Gemini JSON text with balanced-object & truncation repair fallbacks. */
+/** Escape malformed backslash sequences (e.g. truncated `\u` or `\x`) without altering valid JSON escapes. */
+function sanitizeInvalidJsonEscapes(jsonStr: string): string {
+  return jsonStr.replace(/\\(\\|["\/bfnrt]|u[0-9a-fA-F]{4}|[\s\S]?)/g, (full, esc: string) => {
+    if (!esc) return "\\\\";
+    if (esc === "\\" || /^["\/bfnrt]$/.test(esc) || /^u[0-9a-fA-F]{4}$/.test(esc)) {
+      return full;
+    }
+    return `\\\\${esc}`;
+  });
+}
+
+/** Parse Gemini JSON text with escape sanitization, balanced-object, & truncation repair fallbacks. */
 export function parseGeminiJson<T = RawGeminiOutput>(text: string): {
   parsed: T;
   jsonRepaired: boolean;
@@ -134,6 +145,15 @@ export function parseGeminiJson<T = RawGeminiOutput>(text: string): {
   try {
     return { parsed: JSON.parse(jsonStr) as T, jsonRepaired: false };
   } catch {
+    const sanitizedFull = sanitizeInvalidJsonEscapes(jsonStr);
+    if (sanitizedFull !== jsonStr) {
+      try {
+        return { parsed: JSON.parse(sanitizedFull) as T, jsonRepaired: true };
+      } catch {
+        /* continue to balanced-object and truncation repair */
+      }
+    }
+
     // 1. Recover when valid JSON is followed by trailing prose/second object ("after JSON at position ...")
     const balancedCandidates = [
       ...extractBalancedJsonObjects(jsonStr),
@@ -141,7 +161,9 @@ export function parseGeminiJson<T = RawGeminiOutput>(text: string): {
     ];
     let firstValidParsed: T | null = null;
     for (const candidate of balancedCandidates) {
-      for (const rawAttempt of [candidate, candidate.replace(/,\s*([\]}])/g, "$1")]) {
+      const noTrailingComma = candidate.replace(/,\s*([\]}])/g, "$1");
+      const sanitizedCandidate = sanitizeInvalidJsonEscapes(noTrailingComma);
+      for (const rawAttempt of [candidate, noTrailingComma, sanitizedCandidate]) {
         try {
           const obj = JSON.parse(rawAttempt) as T;
           if (
@@ -166,7 +188,12 @@ export function parseGeminiJson<T = RawGeminiOutput>(text: string): {
     const firstBrace = jsonStr.indexOf("{");
     const repairSource = firstBrace >= 0 ? jsonStr.slice(firstBrace) : jsonStr;
     const repaired = repairTruncatedJson(repairSource);
-    return { parsed: JSON.parse(repaired) as T, jsonRepaired: true };
+    try {
+      return { parsed: JSON.parse(repaired) as T, jsonRepaired: true };
+    } catch {
+      const sanitizedRepaired = repairTruncatedJson(sanitizeInvalidJsonEscapes(repairSource));
+      return { parsed: JSON.parse(sanitizedRepaired) as T, jsonRepaired: true };
+    }
   }
 }
 
