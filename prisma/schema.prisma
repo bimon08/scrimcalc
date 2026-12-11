@@ -137,20 +137,25 @@ model TournamentPage {
 model TournamentRegistration {
   id            String         @id @default(uuid())
   tournamentId  String         @map("tournament_id")
-  state         String?
-  teamName      String         @map("team_name")
-  teamLogoUrl   String?        @map("team_logo_url")
-  iglName       String         @map("igl_name")
-  iglId         String?        @map("igl_id")
-  whatsapp      String?
-  email         String?
-  player2Ign    String?        @map("player2_ign")
-  player2Id     String?        @map("player2_id")
-  player3Ign    String?        @map("player3_ign")
-  player3Id     String?        @map("player3_id")
-  player4Ign    String?        @map("player4_ign")
-  player4Id     String?        @map("player4_id")
-  extraPlayers  Json?          @map("extra_players")     // [{ign: string, id: string}] for players 5+
+  state               String?
+  teamName            String         @map("team_name")
+  teamTag             String?        @map("team_tag")
+  teamLogoUrl         String?        @map("team_logo_url")
+  iglName             String         @map("igl_name")
+  iglId               String?        @map("igl_id")
+  iglBasicInfoUrl     String?        @map("igl_basic_info_url")
+  whatsapp            String?
+  email               String?
+  player2Ign          String?        @map("player2_ign")
+  player2Id           String?        @map("player2_id")
+  player2BasicInfoUrl String?        @map("player2_basic_info_url")
+  player3Ign          String?        @map("player3_ign")
+  player3Id           String?        @map("player3_id")
+  player3BasicInfoUrl String?        @map("player3_basic_info_url")
+  player4Ign          String?        @map("player4_ign")
+  player4Id           String?        @map("player4_id")
+  player4BasicInfoUrl String?        @map("player4_basic_info_url")
+  extraPlayers        Json?          @map("extra_players")     // [{ign: string, id: string, basicInfoUrl?: string}] for players 5+
   utrNumber       String?        @map("utr_number")
   paymentProofUrl String?        @map("payment_proof_url")
   status          String         @default("PENDING")       // PENDING | VERIFIED | REJECTED

@@ -7,7 +7,7 @@ const MAX_SIZE = 10 * 1024 * 1024; // 10MB
 
 function sanitizeFolder(raw: unknown): string {
   const str = typeof raw === "string" ? raw.trim() : "";
-  if (/^(logos|payments)\/[a-z0-9-]+$/i.test(str)) {
+  if (/^(logos|payments|basic-info)\/[a-z0-9-]+$/i.test(str)) {
     return str;
   }
   return "registrations";

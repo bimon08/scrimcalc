@@ -28,6 +28,7 @@ import { generatePrompt } from "@/lib/prompt";
 import { authFetch } from "@/lib/authFetch";
 import { normalizeGeminiData, mergeGeminiData, uniquePlayers, autoAssignAndEnrich } from "@/lib/gemini";
 import { formatStoredPhone, normalizePhoneKey } from "@/lib/phone";
+import { sanitizeTeamTag } from "@/lib/registrationValidation";
 import { identifyPostHogUser } from "@/lib/posthog";
 import SubscriptionNudge from "@/components/subscription-gate";
 import ActivationPopup from "@/components/activation-popup";
@@ -351,9 +352,11 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
     }
 
     const players = playerInputs.map((p) => p.trim()).filter(Boolean);
+    const cleanTag = sanitizeTeamTag(addForm.tags);
     const newTeam: Team = {
       id: crypto.randomUUID(),
       name: addForm.name.trim(),
+      ...(cleanTag ? { tags: [cleanTag] } : {}),
       players: players.length > 0 ? uniquePlayers(players) : undefined,
       phone: phoneDigits,
       out: false, // always IN when manually added
@@ -384,10 +387,11 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
     if (!tournament || !editingTeam) return;
     const latestTournament = getLatestTournament(tournament.id) ?? tournament;
     const liveTeam = latestTournament.teams.find(t => t.id === editingTeam.id) || editingTeam;
+    const cleanTag = sanitizeTeamTag(editTeamForm.tags);
     const updatedTeam = {
       ...liveTeam,
       name: editTeamForm.name.trim() || liveTeam.name,
-      tags: editTeamForm.tags.split(",").map(t=>t.trim()).filter(Boolean),
+      tags: cleanTag ? [cleanTag] : [],
       phone: editTeamForm.phone.trim() || liveTeam.phone,
       logo: editTeamForm.logo || undefined,
     };
@@ -750,7 +754,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
             setEditingTeam(team);
             setEditTeamForm({
               name: team.name,
-              tags: (team.tags ?? []).join(", "),
+              tags: sanitizeTeamTag(team.tags?.[0]),
               players: (team.players ?? []).join(", "),
               phone: team.phone ?? "",
               logo: team.logo ?? "",

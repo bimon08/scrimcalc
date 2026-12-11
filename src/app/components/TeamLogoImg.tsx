@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Image as ImageIcon } from "lucide-react";
+import { Tag, Image as ImageIcon } from "lucide-react";
+import { TeamNameMode } from "@/lib/registrationValidation";
 import {
   handleTeamLogoImgError,
   isRemoteImageUrl,
@@ -59,6 +60,56 @@ export function LogoTogglePill({
     >
       <ImageIcon className="h-3.5 w-3.5 shrink-0" />
       <span>Logos</span>
+    </button>
+  );
+}
+
+const TEAM_NAME_MODE_STORAGE_KEY = "scrimcalc:team-name-mode";
+
+export function useTeamNameModePreference(): [TeamNameMode, (mode: TeamNameMode) => void] {
+  const [mode, setMode] = useState<TeamNameMode>(() => {
+    if (typeof window === "undefined") return "full";
+    try {
+      return localStorage.getItem(TEAM_NAME_MODE_STORAGE_KEY) === "tag" ? "tag" : "full";
+    } catch {
+      return "full";
+    }
+  });
+
+  const updateMode = useCallback((next: TeamNameMode) => {
+    setMode(next);
+    try {
+      localStorage.setItem(TEAM_NAME_MODE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  return [mode, updateMode];
+}
+
+export function NameModeTogglePill({
+  nameMode,
+  onChange,
+}: {
+  nameMode: TeamNameMode;
+  onChange: (mode: TeamNameMode) => void;
+}) {
+  const isTag = nameMode === "tag";
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(isTag ? "full" : "tag")}
+      aria-pressed={isTag}
+      title={isTag ? "Showing Team Tag — tap for Full Name" : "Showing Full Name — tap for Team Tag"}
+      className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-semibold border transition-all active:scale-95 ${
+        isTag
+          ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+          : "bg-white/5 border-white/10 text-white/45 hover:text-white/75"
+      }`}
+    >
+      <Tag className="h-3.5 w-3.5 shrink-0" />
+      <span>{isTag ? "Tag" : "Full"}</span>
     </button>
   );
 }

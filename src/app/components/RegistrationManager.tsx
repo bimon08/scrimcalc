@@ -24,18 +24,23 @@ interface Registration {
   id: string;
   state: string | null;
   teamName: string;
+  teamTag: string | null;
   teamLogoUrl: string | null;
   iglName: string;
   iglId: string | null;
+  iglBasicInfoUrl: string | null;
   whatsapp: string | null;
   email: string | null;
   player2Ign: string | null;
   player2Id: string | null;
+  player2BasicInfoUrl: string | null;
   player3Ign: string | null;
   player3Id: string | null;
+  player3BasicInfoUrl: string | null;
   player4Ign: string | null;
   player4Id: string | null;
-  extraPlayers: { ign: string; id: string }[] | null;
+  player4BasicInfoUrl: string | null;
+  extraPlayers: { ign: string; id: string; basicInfoUrl?: string }[] | null;
   utrNumber: string | null;
   paymentProofUrl: string | null;
   status: "PENDING" | "VERIFIED" | "REJECTED";
@@ -118,6 +123,7 @@ function toSyncRecord(reg: Registration): SyncRegistrationRecord {
   return {
     id: reg.id,
     teamName: reg.teamName,
+    teamTag: reg.teamTag,
     teamLogoUrl: reg.teamLogoUrl,
     iglName: reg.iglName,
     whatsapp: reg.whatsapp,
@@ -142,7 +148,7 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
   const [statusFilter, setStatusFilter] = useState<"PENDING" | "VERIFIED" | "REJECTED">("PENDING");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [updating, setUpdating] = useState<Set<string>>(new Set());
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [previewImage, setPreviewImage] = useState<{ url: string; caption?: string } | null>(null);
   const [failedLogoIds, setFailedLogoIds] = useState<Set<string>>(new Set());
   const statusQueueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -493,7 +499,14 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                           <div className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 text-xs font-black" style={{ background: sc.bg, color: sc.text }}>{reg.teamName.slice(0,2).toUpperCase()}</div>
                         )}
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-white truncate">{reg.teamName}</p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-sm font-bold text-white truncate">{reg.teamName}</p>
+                            {reg.teamTag && (
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0" style={{ background: "rgba(139,92,246,0.16)", color: "#c4b5fd" }}>
+                                {reg.teamTag}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] mt-0.5" style={{ color: "rgba(196,181,253,0.5)" }}>IGL: {reg.iglName}{reg.state ? ` · ${reg.state}` : ""}</p>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -513,6 +526,9 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                             </span>
                           )}
                           {reg.utrNumber && <span className="text-[10px] font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(251,191,36,0.1)", color: "#fbbf24" }}>UTR</span>}
+                          {(reg.iglBasicInfoUrl || reg.player2BasicInfoUrl || reg.player3BasicInfoUrl || reg.player4BasicInfoUrl || reg.extraPlayers?.some(p => p.basicInfoUrl)) && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded" style={{ background: "rgba(16,185,129,0.12)", color: "#34d399" }}>SS</span>
+                          )}
                           {reg.paymentProofUrl && <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: "rgba(59,130,246,0.1)", color: "#60a5fa" }}>📎</span>}
                           {isOpen ? <ChevronUp className="h-4 w-4" style={{ color: "rgba(196,181,253,0.3)" }} /> : <ChevronDown className="h-4 w-4" style={{ color: "rgba(196,181,253,0.3)" }} />}
                         </div>
@@ -540,17 +556,55 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                               {reg.iglId && <div><p className="text-[9px] font-semibold uppercase tracking-wider" style={{ color: "rgba(196,181,253,0.35)" }}>Player ID</p><p className="text-xs text-white font-mono">{reg.iglId}</p></div>}
                               {reg.whatsapp && <div><p className="text-[9px] font-semibold uppercase tracking-wider" style={{ color: "rgba(196,181,253,0.35)" }}>WhatsApp</p><p className="text-xs text-white">{reg.whatsapp}</p></div>}
                               {reg.email && <div className="col-span-2"><p className="text-[9px] font-semibold uppercase tracking-wider" style={{ color: "rgba(196,181,253,0.35)" }}>Email</p><p className="text-xs text-white truncate">{reg.email}</p></div>}
+                              {reg.iglBasicInfoUrl && (
+                                <div className="col-span-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewImage({ url: reg.iglBasicInfoUrl!, caption: `${reg.teamName} — IGL: ${reg.iglName}${reg.iglId ? ` (#${reg.iglId})` : ""}` })}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all active:scale-95"
+                                    style={{ background: "rgba(16,185,129,0.1)", border: "1px solid rgba(16,185,129,0.25)", color: "#34d399" }}
+                                  >
+                                    <ImageIcon className="h-3.5 w-3.5" />
+                                    IGL Basic Info SS
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                            {(reg.player2Ign || reg.player3Ign || reg.player4Ign || (reg.extraPlayers && reg.extraPlayers.length > 0)) && (
+                            {(reg.player2Ign || reg.player3Ign || reg.player4Ign || reg.player2BasicInfoUrl || reg.player3BasicInfoUrl || reg.player4BasicInfoUrl || (reg.extraPlayers && reg.extraPlayers.length > 0)) && (
                               <div>
                                 <p className="text-[9px] font-semibold uppercase tracking-wider mb-1" style={{ color: "rgba(196,181,253,0.35)" }}>Squad</p>
-                                <div className="space-y-1">
-                                  {[{ ign: reg.player2Ign, id: reg.player2Id }, { ign: reg.player3Ign, id: reg.player3Id }, { ign: reg.player4Ign, id: reg.player4Id }].filter(p => p.ign).map((p, i) => (
-                                    <div key={i} className="flex items-center gap-2 text-xs"><span className="text-white">{p.ign}</span>{p.id && <span className="font-mono" style={{ color: "rgba(196,181,253,0.4)" }}>{p.id}</span>}</div>
-                                  ))}
-                                  {reg.extraPlayers?.map((p, i) => (
-                                    <div key={`ex-${i}`} className="flex items-center gap-2 text-xs"><span className="text-white">{p.ign}</span>{p.id && <span className="font-mono" style={{ color: "rgba(196,181,253,0.4)" }}>{p.id}</span>}</div>
-                                  ))}
+                                <div className="space-y-1.5">
+                                  {[
+                                    { label: "P2", ign: reg.player2Ign, id: reg.player2Id, basicInfoUrl: reg.player2BasicInfoUrl },
+                                    { label: "P3", ign: reg.player3Ign, id: reg.player3Id, basicInfoUrl: reg.player3BasicInfoUrl },
+                                    { label: "P4", ign: reg.player4Ign, id: reg.player4Id, basicInfoUrl: reg.player4BasicInfoUrl },
+                                    ...(reg.extraPlayers ?? []).map((p, idx) => ({
+                                      label: `Sub ${idx + 1}`,
+                                      ign: p.ign,
+                                      id: p.id,
+                                      basicInfoUrl: p.basicInfoUrl ?? null,
+                                    })),
+                                  ]
+                                    .filter(p => p.ign || p.id || p.basicInfoUrl)
+                                    .map((p, i) => (
+                                      <div key={i} className="flex items-center justify-between gap-2 text-xs">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <span className="text-white truncate">{p.ign || p.label}</span>
+                                          {p.id && <span className="font-mono shrink-0" style={{ color: "rgba(196,181,253,0.4)" }}>{p.id}</span>}
+                                        </div>
+                                        {p.basicInfoUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setPreviewImage({ url: p.basicInfoUrl!, caption: `${reg.teamName} — ${p.label}: ${p.ign || "Player"}${p.id ? ` (#${p.id})` : ""}` })}
+                                            className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold transition-all active:scale-95 shrink-0"
+                                            style={{ background: "rgba(16,185,129,0.1)", border: "1px solid rgba(16,185,129,0.25)", color: "#34d399" }}
+                                          >
+                                            <ImageIcon className="h-3 w-3" />
+                                            Basic Info SS
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
                                 </div>
                               </div>
                             )}
@@ -559,7 +613,7 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                                 <p className="text-[9px] font-semibold uppercase tracking-wider mb-1.5" style={{ color: "rgba(196,181,253,0.35)" }}>Team Logo</p>
                                 <button
                                   type="button"
-                                  onClick={() => setPreviewImage(reg.teamLogoUrl)}
+                                  onClick={() => setPreviewImage({ url: reg.teamLogoUrl!, caption: `${reg.teamName} — Team Logo` })}
                                   className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95"
                                   style={{ background: "rgba(139,92,246,0.1)", border: "1px solid rgba(139,92,246,0.25)", color: "#c4b5fd" }}
                                 >
@@ -585,7 +639,7 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                             {reg.paymentProofUrl && (
                               <div>
                                 <p className="text-[9px] font-semibold uppercase tracking-wider mb-1" style={{ color: "rgba(196,181,253,0.35)" }}>Payment Proof</p>
-                                <button onClick={() => setPreviewImage(reg.paymentProofUrl)} className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95" style={{ background: "rgba(59,130,246,0.08)", border: "1px solid rgba(59,130,246,0.2)", color: "#60a5fa" }}>
+                                <button onClick={() => setPreviewImage({ url: reg.paymentProofUrl!, caption: `${reg.teamName} — Payment Proof` })} className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95" style={{ background: "rgba(59,130,246,0.08)", border: "1px solid rgba(59,130,246,0.2)", color: "#60a5fa" }}>
                                   <ImageIcon className="h-4 w-4" />View Screenshot
                                 </button>
                               </div>
@@ -850,9 +904,14 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
 
       {/* Image preview modal */}
       {previewImage && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.85)" }} onClick={() => setPreviewImage(null)}>
+        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 p-4" style={{ background: "rgba(0,0,0,0.88)" }} onClick={() => setPreviewImage(null)}>
           <button className="absolute top-5 right-5 p-2 rounded-full" style={{ background: "rgba(255,255,255,0.1)", color: "white" }}><X className="h-5 w-5" /></button>
-          <img src={previewImage} alt="Preview" className="max-w-full max-h-[80vh] rounded-2xl object-contain" />
+          {previewImage.caption && (
+            <div className="px-3.5 py-1.5 rounded-full text-xs font-semibold text-white max-w-full truncate" style={{ background: "rgba(255,255,255,0.12)" }} onClick={e => e.stopPropagation()}>
+              {previewImage.caption}
+            </div>
+          )}
+          <img src={previewImage.url} alt={previewImage.caption || "Preview"} className="max-w-full max-h-[78vh] rounded-2xl object-contain" onClick={e => e.stopPropagation()} />
         </div>
       )}
     </div>

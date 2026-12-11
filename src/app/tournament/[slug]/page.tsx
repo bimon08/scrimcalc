@@ -24,6 +24,7 @@ import {
   registrationStorageKey,
   resolveSavedStateForTournament,
   sanitizeExtraPlayers,
+  sanitizeTeamTag,
 } from "@/lib/registrationValidation";
 import "./tournament-page.css";
 
@@ -293,6 +294,7 @@ function FileZone({
   onClearExisting,
   maxMB = 10,
   isLogo = false,
+  compact = false,
 }: {
   id: string;
   label: string;
@@ -305,6 +307,7 @@ function FileZone({
   onClearExisting?: () => void;
   maxMB?: number;
   isLogo?: boolean;
+  compact?: boolean;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -351,7 +354,7 @@ function FileZone({
 
   return (
     <div
-      className={`tp-drop-zone ${file || existingUrl ? "has-file" : ""}`}
+      className={`tp-drop-zone ${compact ? "compact" : ""} ${file || existingUrl ? "has-file" : ""}`}
       onClick={() => ref.current?.click()}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
@@ -444,14 +447,23 @@ function FileZone({
           </button>
         </div>
       ) : (
-        <div className="tp-drop-empty">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <div className={`tp-drop-empty ${compact ? "compact" : ""}`}>
+          <svg width={compact ? 18 : 24} height={compact ? 18 : 24} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0 }}>
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
             <polyline points="17 8 12 3 7 8" />
             <line x1="12" y1="3" x2="12" y2="15" />
           </svg>
-          <span className="tp-drop-text">{label}</span>
-          <span className="tp-drop-sub">{hint}</span>
+          {compact ? (
+            <div className="tp-file-meta">
+              <span className="tp-drop-text">{label}</span>
+              <span className="tp-drop-sub">{hint}</span>
+            </div>
+          ) : (
+            <>
+              <span className="tp-drop-text">{label}</span>
+              <span className="tp-drop-sub">{hint}</span>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -490,8 +502,8 @@ function FieldLabel({ text, fieldKey, fc }: { text: string; fieldKey: keyof Fiel
 
 function getActiveStepDefs(fc: FieldConfig, skipPay: boolean) {
   const stepDefs: { key: string; label: string; visible: boolean }[] = [
-    { key: "team", label: "Team", visible: vis(fc, "state") || vis(fc, "teamName") || vis(fc, "teamLogo") },
-    { key: "igl", label: "Leader", visible: vis(fc, "iglName") || vis(fc, "iglId") || vis(fc, "whatsapp") || vis(fc, "email") },
+    { key: "team", label: "Team", visible: vis(fc, "state") || vis(fc, "teamName") || vis(fc, "teamTag") || vis(fc, "teamLogo") },
+    { key: "igl", label: "Leader", visible: vis(fc, "iglName") || vis(fc, "iglId") || vis(fc, "whatsapp") || vis(fc, "email") || vis(fc, "basicInfoSs") },
     { key: "squad", label: "Squad", visible: vis(fc, "squadNames") || vis(fc, "squadIds") },
     { key: "pay", label: "Pay", visible: !skipPay && (vis(fc, "utrNumber") || vis(fc, "paymentProof")) },
   ];
@@ -504,17 +516,24 @@ function isStepCompleteForValues(
   vals: {
     state: string;
     teamName: string;
+    teamTag: string;
     hasTeamLogo: boolean;
     iglName: string;
     iglId: string;
+    hasIglBasicInfo: boolean;
     whatsapp: string;
     email: string;
     p2Ign: string;
     p2Id: string;
+    hasP2BasicInfo: boolean;
     p3Ign: string;
     p3Id: string;
+    hasP3BasicInfo: boolean;
     p4Ign: string;
     p4Id: string;
+    hasP4BasicInfo: boolean;
+    p5Active: boolean;
+    hasP5BasicInfo: boolean;
     utrNumber: string;
     hasPaymentProof: boolean;
     declaration: boolean;
@@ -525,19 +544,27 @@ function isStepCompleteForValues(
       return (
         (!req(fc, "state") || vals.state !== "") &&
         (!req(fc, "teamName") || vals.teamName.trim().length >= 2) &&
+        (!req(fc, "teamTag") || sanitizeTeamTag(vals.teamTag).length >= 2) &&
+        (!vis(fc, "teamTag") || sanitizeTeamTag(vals.teamTag).length === 0 || sanitizeTeamTag(vals.teamTag).length >= 2) &&
         (!req(fc, "teamLogo") || vals.hasTeamLogo)
       );
     case "igl":
       return (
         (!req(fc, "iglName") || vals.iglName.trim() !== "") &&
         (!req(fc, "iglId") || vals.iglId.trim() !== "") &&
+        (!req(fc, "basicInfoSs") || vals.hasIglBasicInfo) &&
         (!req(fc, "whatsapp") || normalizePhoneKey(vals.whatsapp).length >= 10) &&
         (!req(fc, "email") || vals.email.includes("@"))
       );
     case "squad":
       return (
         (!req(fc, "squadNames") || [vals.p2Ign, vals.p3Ign, vals.p4Ign].every((v) => v.trim() !== "")) &&
-        (!req(fc, "squadIds") || [vals.p2Id, vals.p3Id, vals.p4Id].every((v) => v.trim() !== ""))
+        (!req(fc, "squadIds") || [vals.p2Id, vals.p3Id, vals.p4Id].every((v) => v.trim() !== "")) &&
+        (!req(fc, "basicInfoSs") ||
+          (vals.hasP2BasicInfo &&
+            vals.hasP3BasicInfo &&
+            vals.hasP4BasicInfo &&
+            (!vals.p5Active || vals.hasP5BasicInfo)))
       );
     case "pay":
       return (
@@ -567,6 +594,7 @@ export default function TournamentRegistrationPage() {
   // Form state
   const [state, setState] = useState("");
   const [teamName, setTeamName] = useState("");
+  const [teamTag, setTeamTag] = useState("");
   const teamLogoUpload = useEagerImageUpload(config ? `logos/${config.slug}` : slug ? `logos/${slug}` : null);
   const teamLogo = teamLogoUpload.file;
   const setTeamLogo = teamLogoUpload.selectFile;
@@ -581,6 +609,16 @@ export default function TournamentRegistrationPage() {
   const [p3Id, setP3Id] = useState("");
   const [p4Ign, setP4Ign] = useState("");
   const [p4Id, setP4Id] = useState("");
+  const basicInfoFolder = config ? `basic-info/${config.slug}` : slug ? `basic-info/${slug}` : null;
+  const iglBasicInfoUpload = useEagerImageUpload(basicInfoFolder);
+  const [existingIglBasicInfoUrl, setExistingIglBasicInfoUrl] = useState<string | null>(null);
+  const p2BasicInfoUpload = useEagerImageUpload(basicInfoFolder);
+  const [existingP2BasicInfoUrl, setExistingP2BasicInfoUrl] = useState<string | null>(null);
+  const p3BasicInfoUpload = useEagerImageUpload(basicInfoFolder);
+  const [existingP3BasicInfoUrl, setExistingP3BasicInfoUrl] = useState<string | null>(null);
+  const p4BasicInfoUpload = useEagerImageUpload(basicInfoFolder);
+  const [existingP4BasicInfoUrl, setExistingP4BasicInfoUrl] = useState<string | null>(null);
+  const p5BasicInfoUpload = useEagerImageUpload(basicInfoFolder);
   const [extraPlayers, setExtraPlayers] = useState<ExtraPlayer[]>([]);
   const paymentProofUpload = useEagerImageUpload(
     config ? `payments/${config.slug}` : slug ? `payments/${slug}` : null,
@@ -598,35 +636,50 @@ export default function TournamentRegistrationPage() {
   const hydrateFromValues = (src: {
     state?: string | null;
     teamName?: string | null;
+    teamTag?: string | null;
     teamLogoUrl?: string | null;
     iglName?: string | null;
     iglId?: string | null;
+    iglBasicInfoUrl?: string | null;
     whatsapp?: string | null;
     email?: string | null;
     player2Ign?: string | null;
     player2Id?: string | null;
+    player2BasicInfoUrl?: string | null;
     player3Ign?: string | null;
     player3Id?: string | null;
+    player3BasicInfoUrl?: string | null;
     player4Ign?: string | null;
     player4Id?: string | null;
+    player4BasicInfoUrl?: string | null;
     extraPlayers?: ExtraPlayer[];
     utrNumber?: string | null;
     paymentProofUrl?: string | null;
   }) => {
     setState(src.state ?? "");
     setTeamName(src.teamName ?? "");
+    setTeamTag(sanitizeTeamTag(src.teamTag));
     setExistingTeamLogoUrl(src.teamLogoUrl ?? null);
     setTeamLogo(null);
     setIglName(src.iglName ?? "");
     setIglId(src.iglId ?? "");
+    setExistingIglBasicInfoUrl(src.iglBasicInfoUrl ?? null);
+    iglBasicInfoUpload.selectFile(null);
     setWhatsapp(src.whatsapp ?? "");
     setEmail(src.email ?? "");
     setP2Ign(src.player2Ign ?? "");
     setP2Id(src.player2Id ?? "");
+    setExistingP2BasicInfoUrl(src.player2BasicInfoUrl ?? null);
+    p2BasicInfoUpload.selectFile(null);
     setP3Ign(src.player3Ign ?? "");
     setP3Id(src.player3Id ?? "");
+    setExistingP3BasicInfoUrl(src.player3BasicInfoUrl ?? null);
+    p3BasicInfoUpload.selectFile(null);
     setP4Ign(src.player4Ign ?? "");
     setP4Id(src.player4Id ?? "");
+    setExistingP4BasicInfoUrl(src.player4BasicInfoUrl ?? null);
+    p4BasicInfoUpload.selectFile(null);
+    p5BasicInfoUpload.selectFile(null);
     setExtraPlayers(sanitizeExtraPlayers(src.extraPlayers));
     setPaymentProof(null);
     setExistingPaymentProofUrl(src.paymentProofUrl ?? null);
@@ -702,17 +755,22 @@ export default function TournamentRegistrationPage() {
         const hydratedValues = {
           state: matchedState,
           teamName: profile.teamName,
+          teamTag: profile.teamTag ?? "",
           teamLogoUrl: profile.teamLogoUrl,
           iglName: profile.iglName,
           iglId: profile.iglId,
+          iglBasicInfoUrl: profile.iglBasicInfoUrl,
           whatsapp: profile.whatsapp,
           email: profile.email,
           player2Ign: profile.player2Ign,
           player2Id: profile.player2Id,
+          player2BasicInfoUrl: profile.player2BasicInfoUrl,
           player3Ign: profile.player3Ign,
           player3Id: profile.player3Id,
+          player3BasicInfoUrl: profile.player3BasicInfoUrl,
           player4Ign: profile.player4Ign,
           player4Id: profile.player4Id,
+          player4BasicInfoUrl: profile.player4BasicInfoUrl,
           extraPlayers: profile.extraPlayers ?? [],
         };
         hydrateFromValues(hydratedValues);
@@ -720,20 +778,28 @@ export default function TournamentRegistrationPage() {
 
         // Compute first incomplete step so returning teams jump straight past already-completed steps
         const steps = getActiveStepDefs(fcLoaded, false);
+        const subEntry = hydratedValues.extraPlayers[0];
         const valsForStepCheck = {
           state: matchedState,
           teamName: hydratedValues.teamName,
+          teamTag: hydratedValues.teamTag,
           hasTeamLogo: Boolean(hydratedValues.teamLogoUrl),
           iglName: hydratedValues.iglName,
           iglId: hydratedValues.iglId,
+          hasIglBasicInfo: Boolean(hydratedValues.iglBasicInfoUrl),
           whatsapp: hydratedValues.whatsapp,
           email: hydratedValues.email,
           p2Ign: hydratedValues.player2Ign,
           p2Id: hydratedValues.player2Id,
+          hasP2BasicInfo: Boolean(hydratedValues.player2BasicInfoUrl),
           p3Ign: hydratedValues.player3Ign,
           p3Id: hydratedValues.player3Id,
+          hasP3BasicInfo: Boolean(hydratedValues.player3BasicInfoUrl),
           p4Ign: hydratedValues.player4Ign,
           p4Id: hydratedValues.player4Id,
+          hasP4BasicInfo: Boolean(hydratedValues.player4BasicInfoUrl),
+          p5Active: Boolean(subEntry && (subEntry.ign.trim() || subEntry.id.trim())),
+          hasP5BasicInfo: Boolean(subEntry?.basicInfoUrl),
           utrNumber: "",
           hasPaymentProof: false,
           declaration: false,
@@ -766,23 +832,36 @@ export default function TournamentRegistrationPage() {
   const activeStepLabels = activeSteps.map((s) => s.label);
   const activeStepKey = activeSteps[step]?.key ?? activeSteps[0]?.key ?? "team";
   const hasTeamLogo = teamLogo !== null || Boolean(existingTeamLogoUrl);
+  const hasIglBasicInfo = iglBasicInfoUpload.file !== null || Boolean(existingIglBasicInfoUrl);
+  const hasP2BasicInfo = p2BasicInfoUpload.file !== null || Boolean(existingP2BasicInfoUrl);
+  const hasP3BasicInfo = p3BasicInfoUpload.file !== null || Boolean(existingP3BasicInfoUrl);
+  const hasP4BasicInfo = p4BasicInfoUpload.file !== null || Boolean(existingP4BasicInfoUrl);
+  const p5Active = Boolean(extraPlayers[0] && (extraPlayers[0].ign.trim() || extraPlayers[0].id.trim()));
+  const hasP5BasicInfo = p5BasicInfoUpload.file !== null || Boolean(extraPlayers[0]?.basicInfoUrl);
   const hasPaymentProof = paymentProof !== null || (isResubmitting && Boolean(existingPaymentProofUrl));
 
   const canNextForStep = (): boolean =>
     isStepCompleteForValues(activeStepKey, fc, {
       state,
       teamName,
+      teamTag,
       hasTeamLogo,
       iglName,
       iglId,
+      hasIglBasicInfo,
       whatsapp,
       email,
       p2Ign,
       p2Id,
+      hasP2BasicInfo,
       p3Ign,
       p3Id,
+      hasP3BasicInfo,
       p4Ign,
       p4Id,
+      hasP4BasicInfo,
+      p5Active,
+      hasP5BasicInfo,
       utrNumber,
       hasPaymentProof,
       declaration,
@@ -794,17 +873,26 @@ export default function TournamentRegistrationPage() {
       case "team":
         if (req(fc, "state") && state === "") hints.push("Select your state");
         if (req(fc, "teamName") && teamName.trim().length < 2) hints.push("Enter team name (min 2 chars)");
+        if (req(fc, "teamTag") && sanitizeTeamTag(teamTag).length < 2) hints.push("Enter 2–5 char Team Tag");
+        else if (vis(fc, "teamTag") && teamTag.trim() && sanitizeTeamTag(teamTag).length < 2) hints.push("Team Tag must be 2–5 characters");
         if (req(fc, "teamLogo") && !hasTeamLogo) hints.push("Upload team logo");
         break;
       case "igl":
         if (req(fc, "iglName") && iglName.trim() === "") hints.push("Enter in-game name");
         if (req(fc, "iglId") && iglId.trim() === "") hints.push("Enter BGMI player ID");
+        if (req(fc, "basicInfoSs") && !hasIglBasicInfo) hints.push("Upload IGL Basic Info SS");
         if (req(fc, "whatsapp") && normalizePhoneKey(whatsapp).length < 10) hints.push("Enter WhatsApp number");
         if (req(fc, "email") && !email.includes("@")) hints.push("Enter valid email");
         break;
       case "squad":
         if (req(fc, "squadNames") && ![p2Ign, p3Ign, p4Ign].every((v) => v.trim())) hints.push("Enter all player names");
         if (req(fc, "squadIds") && ![p2Id, p3Id, p4Id].every((v) => v.trim())) hints.push("Enter all player IDs");
+        if (req(fc, "basicInfoSs") && !(hasP2BasicInfo && hasP3BasicInfo && hasP4BasicInfo)) {
+          hints.push("Upload Basic Info SS for all squad players");
+        }
+        if (req(fc, "basicInfoSs") && p5Active && !hasP5BasicInfo) {
+          hints.push("Upload Basic Info SS for substitute player");
+        }
         break;
       case "pay":
         if (req(fc, "utrNumber") && !/^\d{12}$/.test(utrNumber.trim())) hints.push("Enter 12-digit UTR number");
@@ -819,37 +907,101 @@ export default function TournamentRegistrationPage() {
     if (!config) return;
     setSubmitting(true);
     try {
-      let teamLogoUrl: string | null | undefined = existingTeamLogoUrl;
-      if (teamLogo) {
-        const uploaded = await teamLogoUpload.ensureUploaded(`logos/${config.slug}`);
+      const resolveUploadUrl = async (
+        uploader: ReturnType<typeof useEagerImageUpload>,
+        existingUrl: string | null,
+        folder: string,
+        label: string,
+      ): Promise<{ ok: true; url: string | null } | { ok: false }> => {
+        if (!uploader.file) return { ok: true, url: existingUrl };
+        const uploaded = await uploader.ensureUploaded(folder);
         if (!uploaded?.url) {
           toast.error(
             uploaded?.error
-              ? `Failed to upload team logo: ${uploaded.error}`
-              : "Failed to upload team logo",
+              ? `Failed to upload ${label}: ${uploaded.error}`
+              : `Failed to upload ${label}`,
           );
+          return { ok: false };
+        }
+        return { ok: true, url: uploaded.url };
+      };
+
+      const logoRes = await resolveUploadUrl(
+        teamLogoUpload,
+        existingTeamLogoUrl,
+        `logos/${config.slug}`,
+        "team logo",
+      );
+      if (!logoRes.ok) {
+        setSubmitting(false);
+        return;
+      }
+      const teamLogoUrl: string | null | undefined = logoRes.url;
+
+      const basicFolder = `basic-info/${config.slug}`;
+      let iglBasicInfoUrl: string | null | undefined = vis(fc, "basicInfoSs")
+        ? existingIglBasicInfoUrl
+        : undefined;
+      let player2BasicInfoUrl: string | null | undefined = vis(fc, "basicInfoSs")
+        ? existingP2BasicInfoUrl
+        : undefined;
+      let player3BasicInfoUrl: string | null | undefined = vis(fc, "basicInfoSs")
+        ? existingP3BasicInfoUrl
+        : undefined;
+      let player4BasicInfoUrl: string | null | undefined = vis(fc, "basicInfoSs")
+        ? existingP4BasicInfoUrl
+        : undefined;
+      let p5BasicInfoUrl: string | undefined = extraPlayers[0]?.basicInfoUrl;
+
+      if (vis(fc, "basicInfoSs")) {
+        const [iglRes, p2Res, p3Res, p4Res, p5Res] = await Promise.all([
+          resolveUploadUrl(iglBasicInfoUpload, existingIglBasicInfoUrl, basicFolder, "IGL Basic Info SS"),
+          resolveUploadUrl(p2BasicInfoUpload, existingP2BasicInfoUrl, basicFolder, "Player 2 Basic Info SS"),
+          resolveUploadUrl(p3BasicInfoUpload, existingP3BasicInfoUrl, basicFolder, "Player 3 Basic Info SS"),
+          resolveUploadUrl(p4BasicInfoUpload, existingP4BasicInfoUrl, basicFolder, "Player 4 Basic Info SS"),
+          extraPlayers[0]
+            ? resolveUploadUrl(
+                p5BasicInfoUpload,
+                extraPlayers[0].basicInfoUrl ?? null,
+                basicFolder,
+                "Player 5 Basic Info SS",
+              )
+            : Promise.resolve({ ok: true as const, url: null }),
+        ]);
+        if (!iglRes.ok || !p2Res.ok || !p3Res.ok || !p4Res.ok || !p5Res.ok) {
           setSubmitting(false);
           return;
         }
-        teamLogoUrl = uploaded.url;
+        iglBasicInfoUrl = iglRes.url;
+        player2BasicInfoUrl = p2Res.url;
+        player3BasicInfoUrl = p3Res.url;
+        player4BasicInfoUrl = p4Res.url;
+        p5BasicInfoUrl = p5Res.url ?? undefined;
       }
 
-      const cleanedExtra = sanitizeExtraPlayers(extraPlayers);
+      const extraWithSs = extraPlayers.map((ep, idx) =>
+        idx === 0
+          ? p5BasicInfoUrl
+            ? { ...ep, basicInfoUrl: p5BasicInfoUrl }
+            : { ign: ep.ign, id: ep.id }
+          : ep,
+      );
+      const cleanedExtra = sanitizeExtraPlayers(extraWithSs);
 
       if (isEditing && savedReg) {
         let paymentProofUrl: string | null | undefined = isResubmitting ? existingPaymentProofUrl : undefined;
         if (isResubmitting && paymentProof) {
-          const uploaded = await paymentProofUpload.ensureUploaded(`payments/${config.slug}`);
-          if (!uploaded?.url) {
-            toast.error(
-              uploaded?.error
-                ? `Failed to upload payment screenshot: ${uploaded.error}`
-                : "Failed to upload payment screenshot",
-            );
+          const payRes = await resolveUploadUrl(
+            paymentProofUpload,
+            existingPaymentProofUrl,
+            `payments/${config.slug}`,
+            "payment screenshot",
+          );
+          if (!payRes.ok) {
             setSubmitting(false);
             return;
           }
-          paymentProofUrl = uploaded.url;
+          paymentProofUrl = payRes.url;
         }
 
         const res = await fetch("/api/tournament-register", {
@@ -860,17 +1012,22 @@ export default function TournamentRegistrationPage() {
             editToken: savedReg.editToken,
             state: vis(fc, "state") ? state : undefined,
             teamName,
+            teamTag: vis(fc, "teamTag") ? sanitizeTeamTag(teamTag) : undefined,
             teamLogoUrl,
             iglName,
             iglId: vis(fc, "iglId") ? iglId : undefined,
+            iglBasicInfoUrl,
             whatsapp: vis(fc, "whatsapp") ? whatsapp : undefined,
             email: vis(fc, "email") ? email : undefined,
             player2Ign: vis(fc, "squadNames") ? p2Ign : undefined,
             player2Id: vis(fc, "squadIds") ? p2Id : undefined,
+            player2BasicInfoUrl,
             player3Ign: vis(fc, "squadNames") ? p3Ign : undefined,
             player3Id: vis(fc, "squadIds") ? p3Id : undefined,
+            player3BasicInfoUrl,
             player4Ign: vis(fc, "squadNames") ? p4Ign : undefined,
             player4Id: vis(fc, "squadIds") ? p4Id : undefined,
+            player4BasicInfoUrl,
             extraPlayers: cleanedExtra,
             ...(isResubmitting
               ? {
@@ -913,20 +1070,17 @@ export default function TournamentRegistrationPage() {
       }
 
       // Create new registration
-      let paymentProofUrl: string | undefined;
-      if (paymentProof) {
-        const uploaded = await paymentProofUpload.ensureUploaded(`payments/${config.slug}`);
-        if (!uploaded?.url) {
-          toast.error(
-            uploaded?.error
-              ? `Failed to upload payment screenshot: ${uploaded.error}`
-              : "Failed to upload payment screenshot",
-          );
-          setSubmitting(false);
-          return;
-        }
-        paymentProofUrl = uploaded.url;
+      const payRes = await resolveUploadUrl(
+        paymentProofUpload,
+        null,
+        `payments/${config.slug}`,
+        "payment screenshot",
+      );
+      if (!payRes.ok) {
+        setSubmitting(false);
+        return;
       }
+      const paymentProofUrl: string | undefined = payRes.url ?? undefined;
 
       const res = await fetch("/api/tournament-register", {
         method: "POST",
@@ -935,17 +1089,22 @@ export default function TournamentRegistrationPage() {
           tournamentSlug: config.slug,
           state: vis(fc, "state") ? state : undefined,
           teamName,
+          teamTag: vis(fc, "teamTag") ? sanitizeTeamTag(teamTag) : undefined,
           teamLogoUrl: teamLogoUrl ?? undefined,
           iglName,
           iglId: vis(fc, "iglId") ? iglId : undefined,
+          iglBasicInfoUrl: iglBasicInfoUrl ?? undefined,
           whatsapp: vis(fc, "whatsapp") ? whatsapp : undefined,
           email: vis(fc, "email") ? email : undefined,
           player2Ign: vis(fc, "squadNames") ? p2Ign : undefined,
           player2Id: vis(fc, "squadIds") ? p2Id : undefined,
+          player2BasicInfoUrl: player2BasicInfoUrl ?? undefined,
           player3Ign: vis(fc, "squadNames") ? p3Ign : undefined,
           player3Id: vis(fc, "squadIds") ? p3Id : undefined,
+          player3BasicInfoUrl: player3BasicInfoUrl ?? undefined,
           player4Ign: vis(fc, "squadNames") ? p4Ign : undefined,
           player4Id: vis(fc, "squadIds") ? p4Id : undefined,
+          player4BasicInfoUrl: player4BasicInfoUrl ?? undefined,
           extraPlayers: cleanedExtra.length > 0 ? cleanedExtra : undefined,
           utrNumber: vis(fc, "utrNumber") ? utrNumber : undefined,
           paymentProofUrl,
@@ -994,17 +1153,24 @@ export default function TournamentRegistrationPage() {
         !isStepCompleteForValues(s.key, fc, {
           state: chosenState,
           teamName,
+          teamTag,
           hasTeamLogo,
           iglName,
           iglId,
+          hasIglBasicInfo,
           whatsapp,
           email,
           p2Ign,
           p2Id,
+          hasP2BasicInfo,
           p3Ign,
           p3Id,
+          hasP3BasicInfo,
           p4Ign,
           p4Id,
+          hasP4BasicInfo,
+          p5Active,
+          hasP5BasicInfo,
           utrNumber,
           hasPaymentProof: paymentProof !== null,
           declaration,
@@ -1099,20 +1265,21 @@ export default function TournamentRegistrationPage() {
           ? "tp-s-badge rejected"
           : "tp-s-badge";
     const rosterRows = [
-      { label: "IGL", ign: savedReg.iglName, id: savedReg.iglId },
-      ...(savedReg.player2Ign || savedReg.player2Id
-        ? [{ label: "Player 2", ign: savedReg.player2Ign, id: savedReg.player2Id }]
+      { label: "IGL", ign: savedReg.iglName, id: savedReg.iglId, basicInfoUrl: savedReg.iglBasicInfoUrl },
+      ...(savedReg.player2Ign || savedReg.player2Id || savedReg.player2BasicInfoUrl
+        ? [{ label: "Player 2", ign: savedReg.player2Ign, id: savedReg.player2Id, basicInfoUrl: savedReg.player2BasicInfoUrl }]
         : []),
-      ...(savedReg.player3Ign || savedReg.player3Id
-        ? [{ label: "Player 3", ign: savedReg.player3Ign, id: savedReg.player3Id }]
+      ...(savedReg.player3Ign || savedReg.player3Id || savedReg.player3BasicInfoUrl
+        ? [{ label: "Player 3", ign: savedReg.player3Ign, id: savedReg.player3Id, basicInfoUrl: savedReg.player3BasicInfoUrl }]
         : []),
-      ...(savedReg.player4Ign || savedReg.player4Id
-        ? [{ label: "Player 4", ign: savedReg.player4Ign, id: savedReg.player4Id }]
+      ...(savedReg.player4Ign || savedReg.player4Id || savedReg.player4BasicInfoUrl
+        ? [{ label: "Player 4", ign: savedReg.player4Ign, id: savedReg.player4Id, basicInfoUrl: savedReg.player4BasicInfoUrl }]
         : []),
       ...savedReg.extraPlayers.map((ep, idx) => ({
         label: `Player ${5 + idx} (Sub)`,
         ign: ep.ign,
         id: ep.id,
+        basicInfoUrl: ep.basicInfoUrl ?? null,
       })),
     ];
 
@@ -1154,7 +1321,10 @@ export default function TournamentRegistrationPage() {
             <div className="tp-s-rows">
               <div className="tp-s-row">
                 <span>Team</span>
-                <strong>{savedReg.teamName}</strong>
+                <strong>
+                  {savedReg.teamName}
+                  {savedReg.teamTag ? <code> [{savedReg.teamTag}]</code> : null}
+                </strong>
               </div>
               {vis(fc, "state") && savedReg.state && (
                 <div className="tp-s-row">
@@ -1182,6 +1352,16 @@ export default function TournamentRegistrationPage() {
                   <strong>
                     {p.ign || "—"}
                     {p.id ? <code>#{p.id}</code> : null}
+                    {p.basicInfoUrl ? (
+                      <a
+                        href={p.basicInfoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="tp-ss-pill"
+                      >
+                        Basic Info SS ✓
+                      </a>
+                    ) : null}
                   </strong>
                 </div>
               ))}
@@ -1463,6 +1643,20 @@ export default function TournamentRegistrationPage() {
                     <input id="tn" className="tp-fi" placeholder="Your squad name" value={teamName} onChange={(e) => setTeamName(e.target.value)} />
                   </div>
                 )}
+                {vis(fc, "teamTag") && (
+                  <div className="tp-field">
+                    <FieldLabel text="Team Tag" fieldKey="teamTag" fc={fc} />
+                    <input
+                      id="ttag"
+                      className="tp-fi"
+                      maxLength={5}
+                      style={{ textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
+                      placeholder="2–5 chars ALL CAPS (e.g. GODL)"
+                      value={teamTag}
+                      onChange={(e) => setTeamTag(sanitizeTeamTag(e.target.value))}
+                    />
+                  </div>
+                )}
                 {vis(fc, "teamLogo") && (
                   <div className="tp-field">
                     <FieldLabel text="Team Logo" fieldKey="teamLogo" fc={fc} />
@@ -1501,6 +1695,24 @@ export default function TournamentRegistrationPage() {
                     </div>
                   )}
                 </div>
+                {vis(fc, "basicInfoSs") && (
+                  <div className="tp-field">
+                    <FieldLabel text="Basic Info SS" fieldKey="basicInfoSs" fc={fc} />
+                    <FileZone
+                      id="igl-ss"
+                      label="Upload Basic Info SS"
+                      hint="In-game profile screenshot showing IGN & BGMI ID"
+                      accept="image/*"
+                      file={iglBasicInfoUpload.file}
+                      onFile={iglBasicInfoUpload.selectFile}
+                      existingUrl={existingIglBasicInfoUrl}
+                      existingLabel="Saved Basic Info SS"
+                      onClearExisting={() => setExistingIglBasicInfoUrl(null)}
+                      maxMB={10}
+                      compact
+                    />
+                  </div>
+                )}
                 {vis(fc, "whatsapp") && (
                   <div className="tp-field">
                     <FieldLabel text="WhatsApp Number" fieldKey="whatsapp" fc={fc} />
@@ -1520,9 +1732,9 @@ export default function TournamentRegistrationPage() {
               <div className="tp-form-step">
                 {/* Max 5 total: IGL + Player 2-4 + 1 sub */}
                 {[
-                  { l: "Player 2", ig: p2Ign, sI: setP2Ign, pi: p2Id, sP: setP2Id },
-                  { l: "Player 3", ig: p3Ign, sI: setP3Ign, pi: p3Id, sP: setP3Id },
-                  { l: "Player 4", ig: p4Ign, sI: setP4Ign, pi: p4Id, sP: setP4Id },
+                  { id: "p2-ss", l: "Player 2", ig: p2Ign, sI: setP2Ign, pi: p2Id, sP: setP2Id, up: p2BasicInfoUpload, ex: existingP2BasicInfoUrl, sEx: setExistingP2BasicInfoUrl },
+                  { id: "p3-ss", l: "Player 3", ig: p3Ign, sI: setP3Ign, pi: p3Id, sP: setP3Id, up: p3BasicInfoUpload, ex: existingP3BasicInfoUrl, sEx: setExistingP3BasicInfoUrl },
+                  { id: "p4-ss", l: "Player 4", ig: p4Ign, sI: setP4Ign, pi: p4Id, sP: setP4Id, up: p4BasicInfoUpload, ex: existingP4BasicInfoUrl, sEx: setExistingP4BasicInfoUrl },
                 ].map((p, idx) => (
                   <div key={p.l} className="tp-player-block">
                     <span className="tp-pb-label">{p.l}</span>
@@ -1554,6 +1766,23 @@ export default function TournamentRegistrationPage() {
                         />
                       )}
                     </div>
+                    {vis(fc, "basicInfoSs") && (
+                      <div style={{ marginTop: "8px" }}>
+                        <FileZone
+                          id={p.id}
+                          label={req(fc, "basicInfoSs") ? "Upload Basic Info SS *" : "Upload Basic Info SS (optional)"}
+                          hint="In-game profile screenshot showing IGN & BGMI ID"
+                          accept="image/*"
+                          file={p.up.file}
+                          onFile={p.up.selectFile}
+                          existingUrl={p.ex}
+                          existingLabel="Saved Basic Info SS"
+                          onClearExisting={() => p.sEx(null)}
+                          maxMB={10}
+                          compact
+                        />
+                      </div>
+                    )}
                   </div>
                 ))}
                 {extraPlayers.map((ep, idx) => (
@@ -1562,7 +1791,10 @@ export default function TournamentRegistrationPage() {
                       <span>Player {5 + idx}</span>
                       <button
                         type="button"
-                        onClick={() => setExtraPlayers((prev) => prev.filter((_, i) => i !== idx))}
+                        onClick={() => {
+                          p5BasicInfoUpload.selectFile(null);
+                          setExtraPlayers((prev) => prev.filter((_, i) => i !== idx));
+                        }}
                         style={{ background: "none", border: "none", color: "var(--tp-muted)", fontSize: "12px", cursor: "pointer", padding: "2px 6px", opacity: 0.6 }}
                       >
                         ✕
@@ -1584,7 +1816,13 @@ export default function TournamentRegistrationPage() {
                           onBlur={() => {
                             setExtraPlayers((prev) => {
                               const cleaned = [...prev];
-                              while (cleaned.length > 0 && !cleaned[cleaned.length - 1].ign.trim() && !cleaned[cleaned.length - 1].id.trim()) {
+                              while (
+                                cleaned.length > 0 &&
+                                !cleaned[cleaned.length - 1].ign.trim() &&
+                                !cleaned[cleaned.length - 1].id.trim() &&
+                                !cleaned[cleaned.length - 1].basicInfoUrl &&
+                                !p5BasicInfoUpload.file
+                              ) {
                                 cleaned.pop();
                               }
                               return cleaned;
@@ -1608,7 +1846,13 @@ export default function TournamentRegistrationPage() {
                             if (!vis(fc, "squadNames")) {
                               setExtraPlayers((prev) => {
                                 const cleaned = [...prev];
-                                while (cleaned.length > 0 && !cleaned[cleaned.length - 1].ign.trim() && !cleaned[cleaned.length - 1].id.trim()) {
+                                while (
+                                  cleaned.length > 0 &&
+                                  !cleaned[cleaned.length - 1].ign.trim() &&
+                                  !cleaned[cleaned.length - 1].id.trim() &&
+                                  !cleaned[cleaned.length - 1].basicInfoUrl &&
+                                  !p5BasicInfoUpload.file
+                                ) {
                                   cleaned.pop();
                                 }
                                 return cleaned;
@@ -1618,6 +1862,31 @@ export default function TournamentRegistrationPage() {
                         />
                       )}
                     </div>
+                    {vis(fc, "basicInfoSs") && (
+                      <div style={{ marginTop: "8px" }}>
+                        <FileZone
+                          id={`p${5 + idx}-ss`}
+                          label={
+                            req(fc, "basicInfoSs") && (ep.ign.trim() || ep.id.trim())
+                              ? "Upload Basic Info SS *"
+                              : "Upload Basic Info SS (optional)"
+                          }
+                          hint="In-game profile screenshot showing IGN & BGMI ID"
+                          accept="image/*"
+                          file={p5BasicInfoUpload.file}
+                          onFile={p5BasicInfoUpload.selectFile}
+                          existingUrl={ep.basicInfoUrl ?? null}
+                          existingLabel="Saved Basic Info SS"
+                          onClearExisting={() =>
+                            setExtraPlayers((prev) =>
+                              prev.map((p, i) => (i === idx ? { ign: p.ign, id: p.id } : p)),
+                            )
+                          }
+                          maxMB={10}
+                          compact
+                        />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

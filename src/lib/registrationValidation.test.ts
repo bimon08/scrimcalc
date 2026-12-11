@@ -7,7 +7,9 @@ import {
   normalizeFieldConfig,
   registrationStorageKey,
   resolveSavedStateForTournament,
+  resolveTeamDisplayLabel,
   sanitizeExtraPlayers,
+  sanitizeTeamTag,
   validateRegistrationFields,
 } from "./registrationValidation";
 
@@ -23,6 +25,7 @@ describe("registrationValidation", () => {
     const baseInput = {
       state: "Assam",
       teamName: "Team Alpha",
+      teamTag: "ALPHA",
       iglName: "AlphaIGL",
       iglId: "5123456789",
       whatsapp: "9876543210",
@@ -93,6 +96,7 @@ describe("registrationValidation", () => {
     const base = {
       state: "Assam",
       teamName: "Team Alpha",
+      teamTag: "ALPHA",
       iglName: "AlphaIGL",
       iglId: "5123456789",
       email: "alpha@example.com",
@@ -125,6 +129,7 @@ describe("registrationValidation", () => {
     const base = {
       state: "Assam",
       teamName: "Team Alpha",
+      teamTag: "ALPHA",
       iglName: "AlphaIGL",
       iglId: "5123456789",
       whatsapp: "9876543210",
@@ -144,5 +149,119 @@ describe("registrationValidation", () => {
       true,
     );
     assert.equal(validateRegistrationFields(base, fc, "edit").ok, false);
+  });
+
+  it("defaults basicInfoSs to hidden and validates per-player screenshots when required", () => {
+    assert.equal(DEFAULT_FIELD_CONFIG.basicInfoSs, "hidden");
+
+    const base = {
+      state: "Assam",
+      teamName: "Team Alpha",
+      teamTag: "ALPHA",
+      iglName: "AlphaIGL",
+      iglId: "5123456789",
+      whatsapp: "9876543210",
+      email: "alpha@example.com",
+      player2Ign: "P2",
+      player2Id: "5111111111",
+      player3Ign: "P3",
+      player3Id: "5222222222",
+      player4Ign: "P4",
+      player4Id: "5333333333",
+      utrNumber: "123456789012",
+    };
+
+    const optFc = normalizeFieldConfig({ basicInfoSs: "optional" });
+    assert.equal(validateRegistrationFields(base, optFc, "create").ok, true);
+
+    const reqFc = normalizeFieldConfig({ basicInfoSs: "required" });
+    assert.equal(validateRegistrationFields(base, reqFc, "create").ok, false);
+
+    const withMainScreenshots = {
+      ...base,
+      iglBasicInfoUrl: "https://cdn.example/igl.jpg",
+      player2BasicInfoUrl: "https://cdn.example/p2.jpg",
+      player3BasicInfoUrl: "https://cdn.example/p3.jpg",
+      player4BasicInfoUrl: "https://cdn.example/p4.jpg",
+    };
+    assert.equal(validateRegistrationFields(withMainScreenshots, reqFc, "create").ok, true);
+    assert.equal(
+      validateRegistrationFields(
+        { ...withMainScreenshots, extraPlayers: [{ ign: "Sub1", id: "5999" }] },
+        reqFc,
+        "create",
+      ).ok,
+      false,
+    );
+    assert.equal(
+      validateRegistrationFields(
+        {
+          ...withMainScreenshots,
+          extraPlayers: [{ ign: "Sub1", id: "5999", basicInfoUrl: "https://cdn.example/sub.jpg" }],
+        },
+        reqFc,
+        "create",
+      ).ok,
+      true,
+    );
+
+    const soloReqFc = normalizeFieldConfig({
+      basicInfoSs: "required",
+      squadNames: "hidden",
+      squadIds: "hidden",
+    });
+    assert.equal(
+      validateRegistrationFields({ ...base, iglBasicInfoUrl: "https://cdn.example/igl.jpg" }, soloReqFc, "create").ok,
+      true,
+    );
+  });
+
+  it("sanitizes teamTag to 2-5 uppercase alphanumerics and validates default-required rule", () => {
+    assert.equal(DEFAULT_FIELD_CONFIG.teamTag, "required");
+    assert.equal(sanitizeTeamTag(" god like-12 "), "GODLI");
+    assert.equal(sanitizeTeamTag("ab!9#c"), "AB9C");
+
+    assert.equal(
+      resolveTeamDisplayLabel({ name: "Team No Mercy", tags: ["tnm"] }, "Team No Mercy", "full"),
+      "Team No Mercy",
+    );
+    assert.equal(
+      resolveTeamDisplayLabel({ name: "Team No Mercy", tags: ["tnm"] }, "Team No Mercy", "tag"),
+      "TNM",
+    );
+    assert.equal(
+      resolveTeamDisplayLabel({ name: "NoTag Squad", tags: [] }, "NoTag Squad", "tag"),
+      "NoTag Squad",
+    );
+
+    const reqBase = {
+      state: "Assam",
+      teamName: "Team No Mercy",
+      iglName: "MercyIGL",
+      iglId: "5123456789",
+      whatsapp: "9876543210",
+      email: "mercy@example.com",
+      player2Ign: "P2",
+      player2Id: "5111111111",
+      player3Ign: "P3",
+      player3Id: "5222222222",
+      player4Ign: "P4",
+      player4Id: "5333333333",
+      utrNumber: "123456789012",
+    };
+
+    assert.equal(validateRegistrationFields(reqBase, DEFAULT_FIELD_CONFIG, "create").ok, false);
+    assert.equal(
+      validateRegistrationFields({ ...reqBase, teamTag: "T" }, DEFAULT_FIELD_CONFIG, "create").ok,
+      false,
+    );
+    assert.equal(
+      validateRegistrationFields({ ...reqBase, teamTag: " tnm 1 " }, DEFAULT_FIELD_CONFIG, "create").ok,
+      true,
+    );
+    assert.equal(
+      validateRegistrationFields(reqBase, normalizeFieldConfig({ teamTag: "optional" }), "create").ok,
+      true,
+    );
   });
 });

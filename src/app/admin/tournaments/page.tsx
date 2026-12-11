@@ -4,52 +4,15 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { authFetch } from "@/lib/authFetch";
+import {
+  DEFAULT_FIELD_CONFIG,
+  FieldConfig,
+  FieldVisibility,
+  REGISTRATION_STEP_FIELDS,
+  normalizeFieldConfig,
+} from "@/lib/registrationValidation";
 import { Crown, ChevronLeft, Plus, Trash2, ExternalLink, Copy, Edit3, Eye, EyeOff, Users, X } from "lucide-react";
 import { toast } from "sonner";
-
-type FieldVisibility = "required" | "optional" | "hidden";
-
-interface FieldConfig {
-  state: FieldVisibility;
-  teamName: FieldVisibility;
-  teamLogo: FieldVisibility;
-  iglName: FieldVisibility;
-  iglId: FieldVisibility;
-  whatsapp: FieldVisibility;
-  email: FieldVisibility;
-  squadNames: FieldVisibility;
-  squadIds: FieldVisibility;
-  utrNumber: FieldVisibility;
-  paymentProof: FieldVisibility;
-}
-
-const DEFAULT_FIELD_CONFIG: FieldConfig = {
-  state: "required",
-  teamName: "required",
-  teamLogo: "optional",
-  iglName: "required",
-  iglId: "required",
-  whatsapp: "required",
-  email: "required",
-  squadNames: "required",
-  squadIds: "required",
-  utrNumber: "required",
-  paymentProof: "required",
-};
-
-const FIELD_LABELS: { key: keyof FieldConfig; label: string; group: string }[] = [
-  { key: "state", label: "State / Region", group: "Team" },
-  { key: "teamName", label: "Team Name", group: "Team" },
-  { key: "teamLogo", label: "Team Logo", group: "Team" },
-  { key: "iglName", label: "IGL In-Game Name", group: "Leader" },
-  { key: "iglId", label: "BGMI Player ID", group: "Leader" },
-  { key: "whatsapp", label: "WhatsApp Number", group: "Leader" },
-  { key: "email", label: "Email Address", group: "Leader" },
-  { key: "squadNames", label: "Squad Player Names", group: "Squad" },
-  { key: "squadIds", label: "Squad Player IDs", group: "Squad" },
-  { key: "utrNumber", label: "UTR / Transaction ID", group: "Payment" },
-  { key: "paymentProof", label: "Payment Screenshot", group: "Payment" },
-];
 
 interface TournamentPageRow {
   id: string;
@@ -322,9 +285,7 @@ function TournamentEditor({
   const [footerText, setFooterText] = useState(initial?.footerText ?? "");
 
   // Field config state
-  const initFC = initial?.fieldConfig
-    ? { ...DEFAULT_FIELD_CONFIG, ...(initial.fieldConfig as Partial<FieldConfig>) }
-    : { ...DEFAULT_FIELD_CONFIG };
+  const initFC = normalizeFieldConfig(initial?.fieldConfig);
   const [fieldConfig, setFieldConfig] = useState<FieldConfig>(initFC);
   const fcTouchedRef = useRef(false);
 
@@ -334,7 +295,7 @@ function TournamentEditor({
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.defaultFieldConfig && !fcTouchedRef.current) {
-          setFieldConfig({ ...DEFAULT_FIELD_CONFIG, ...d.defaultFieldConfig });
+          setFieldConfig(normalizeFieldConfig(d.defaultFieldConfig));
         }
         if (d?.defaultQrImageUrl && !qrTouchedRef.current) {
           setQrImageUrl(d.defaultQrImageUrl);
@@ -567,14 +528,11 @@ function TournamentEditor({
         <Section title="Form Fields">
           <p className="text-[10px] text-zinc-500 mb-2">Control which fields appear on the registration form and whether they&apos;re required or optional.</p>
           <div className="space-y-1">
-            {FIELD_LABELS.map(({ key, label, group }, i) => {
-              const prevGroup = i > 0 ? FIELD_LABELS[i - 1].group : null;
-              return (
-                <div key={key}>
-                  {group !== prevGroup && (
-                    <p className="text-[9px] font-bold text-zinc-600 uppercase tracking-widest mt-2 mb-1">Step: {group}</p>
-                  )}
-                  <div className="flex items-center justify-between rounded-lg px-2.5 py-1.5" style={{ background: "rgba(124,58,237,0.04)", border: "1px solid rgba(124,58,237,0.08)" }}>
+            {REGISTRATION_STEP_FIELDS.map((group) => (
+              <div key={group.step} className="space-y-1">
+                <p className="text-[9px] font-bold text-zinc-600 uppercase tracking-widest mt-2 mb-1">{group.label}</p>
+                {group.fields.map(({ key, label }) => (
+                  <div key={key} className="flex items-center justify-between rounded-lg px-2.5 py-1.5" style={{ background: "rgba(124,58,237,0.04)", border: "1px solid rgba(124,58,237,0.08)" }}>
                     <span className="text-[11px] text-zinc-300 font-medium">{label}</span>
                     <div className="flex gap-0.5">
                       {(["required", "optional", "hidden"] as FieldVisibility[]).map(v => (
@@ -600,9 +558,9 @@ function TournamentEditor({
                       ))}
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                ))}
+              </div>
+            ))}
           </div>
         </Section>
 

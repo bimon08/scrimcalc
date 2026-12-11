@@ -6,6 +6,7 @@ import {
   isFieldRequired,
   normalizeFieldConfig,
   sanitizeExtraPlayers,
+  sanitizeTeamTag,
   SavedRegistrationSummary,
   validateRegistrationFields,
 } from "@/lib/registrationValidation";
@@ -16,23 +17,38 @@ type RegistrationRecord = {
   editToken: string | null;
   state: string | null;
   teamName: string;
+  teamTag: string | null;
   teamLogoUrl: string | null;
   iglName: string;
   iglId: string | null;
+  iglBasicInfoUrl: string | null;
   whatsapp: string | null;
   email: string | null;
   player2Ign: string | null;
   player2Id: string | null;
+  player2BasicInfoUrl: string | null;
   player3Ign: string | null;
   player3Id: string | null;
+  player3BasicInfoUrl: string | null;
   player4Ign: string | null;
   player4Id: string | null;
+  player4BasicInfoUrl: string | null;
   extraPlayers: unknown;
   utrNumber: string | null;
   paymentProofUrl: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
+
+function cleanOptUrl(raw: unknown): string | null {
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
+
+function resolveUpdatedUrl(incoming: unknown, existing: string | null): string | null {
+  if (incoming === null) return null;
+  if (typeof incoming === "string") return incoming.trim() || null;
+  return existing;
+}
 
 function serializeRegistration(
   reg: RegistrationRecord,
@@ -45,17 +61,22 @@ function serializeRegistration(
     canEdit,
     state: reg.state,
     teamName: reg.teamName,
+    teamTag: reg.teamTag,
     teamLogoUrl: reg.teamLogoUrl,
     iglName: reg.iglName,
     iglId: reg.iglId,
+    iglBasicInfoUrl: reg.iglBasicInfoUrl,
     whatsapp: reg.whatsapp,
     email: reg.email,
     player2Ign: reg.player2Ign,
     player2Id: reg.player2Id,
+    player2BasicInfoUrl: reg.player2BasicInfoUrl,
     player3Ign: reg.player3Ign,
     player3Id: reg.player3Id,
+    player3BasicInfoUrl: reg.player3BasicInfoUrl,
     player4Ign: reg.player4Ign,
     player4Id: reg.player4Id,
+    player4BasicInfoUrl: reg.player4BasicInfoUrl,
     extraPlayers: sanitizeExtraPlayers(reg.extraPlayers),
     utrNumber: reg.utrNumber,
     paymentProofUrl: reg.paymentProofUrl,
@@ -162,24 +183,25 @@ export async function POST(req: NextRequest) {
 
     const rosterData = buildRosterData(body);
     const editToken = randomBytes(24).toString("hex");
-    const teamLogoUrl =
-      typeof body.teamLogoUrl === "string" && body.teamLogoUrl.trim()
-        ? body.teamLogoUrl.trim()
-        : null;
-    const utrNumber =
-      typeof body.utrNumber === "string" && body.utrNumber.trim()
-        ? body.utrNumber.trim()
-        : null;
-    const paymentProofUrl =
-      typeof body.paymentProofUrl === "string" && body.paymentProofUrl.trim()
-        ? body.paymentProofUrl.trim()
-        : null;
+    const teamTag = sanitizeTeamTag(body.teamTag) || null;
+    const teamLogoUrl = cleanOptUrl(body.teamLogoUrl);
+    const iglBasicInfoUrl = cleanOptUrl(body.iglBasicInfoUrl);
+    const player2BasicInfoUrl = cleanOptUrl(body.player2BasicInfoUrl);
+    const player3BasicInfoUrl = cleanOptUrl(body.player3BasicInfoUrl);
+    const player4BasicInfoUrl = cleanOptUrl(body.player4BasicInfoUrl);
+    const utrNumber = cleanOptUrl(body.utrNumber);
+    const paymentProofUrl = cleanOptUrl(body.paymentProofUrl);
 
     const registration = await prisma.tournamentRegistration.create({
       data: {
         tournamentId: tournament.id,
         ...rosterData,
+        teamTag,
         teamLogoUrl,
+        iglBasicInfoUrl,
+        player2BasicInfoUrl,
+        player3BasicInfoUrl,
+        player4BasicInfoUrl,
         utrNumber,
         paymentProofUrl,
         editToken,
@@ -242,10 +264,34 @@ export async function PATCH(req: NextRequest) {
     const fc = normalizeFieldConfig(
       existing.tournament.fieldConfig as Record<string, string> | null,
     );
-    const effectiveLogoUrlForCheck =
-      body.teamLogoUrl === undefined ? existing.teamLogoUrl : (body.teamLogoUrl as string | null);
+    const effectiveTeamTag =
+      body.teamTag === undefined
+        ? existing.teamTag
+        : sanitizeTeamTag(body.teamTag) || null;
+    const effectiveLogoUrlForCheck = resolveUpdatedUrl(body.teamLogoUrl, existing.teamLogoUrl);
+    const nextIglBasicInfoUrl = resolveUpdatedUrl(body.iglBasicInfoUrl, existing.iglBasicInfoUrl);
+    const nextPlayer2BasicInfoUrl = resolveUpdatedUrl(
+      body.player2BasicInfoUrl,
+      existing.player2BasicInfoUrl,
+    );
+    const nextPlayer3BasicInfoUrl = resolveUpdatedUrl(
+      body.player3BasicInfoUrl,
+      existing.player3BasicInfoUrl,
+    );
+    const nextPlayer4BasicInfoUrl = resolveUpdatedUrl(
+      body.player4BasicInfoUrl,
+      existing.player4BasicInfoUrl,
+    );
     const check = validateRegistrationFields(
-      { ...body, teamLogoUrl: effectiveLogoUrlForCheck },
+      {
+        ...body,
+        teamTag: effectiveTeamTag,
+        teamLogoUrl: effectiveLogoUrlForCheck,
+        iglBasicInfoUrl: nextIglBasicInfoUrl,
+        player2BasicInfoUrl: nextPlayer2BasicInfoUrl,
+        player3BasicInfoUrl: nextPlayer3BasicInfoUrl,
+        player4BasicInfoUrl: nextPlayer4BasicInfoUrl,
+      },
       fc,
       isResubmit ? "create" : "edit",
     );
@@ -257,26 +303,13 @@ export async function PATCH(req: NextRequest) {
     }
 
     const rosterData = buildRosterData(body);
-    let nextLogoUrl = existing.teamLogoUrl;
-    if (body.teamLogoUrl === null) {
-      nextLogoUrl = null;
-    } else if (typeof body.teamLogoUrl === "string") {
-      nextLogoUrl = body.teamLogoUrl.trim() || null;
-    }
+    const nextLogoUrl = effectiveLogoUrlForCheck;
 
     let nextUtrNumber = existing.utrNumber;
     let nextPaymentProofUrl = existing.paymentProofUrl;
     if (isResubmit) {
-      if (body.utrNumber === null) {
-        nextUtrNumber = null;
-      } else if (typeof body.utrNumber === "string") {
-        nextUtrNumber = body.utrNumber.trim() || null;
-      }
-      if (body.paymentProofUrl === null) {
-        nextPaymentProofUrl = null;
-      } else if (typeof body.paymentProofUrl === "string") {
-        nextPaymentProofUrl = body.paymentProofUrl.trim() || null;
-      }
+      nextUtrNumber = resolveUpdatedUrl(body.utrNumber, existing.utrNumber);
+      nextPaymentProofUrl = resolveUpdatedUrl(body.paymentProofUrl, existing.paymentProofUrl);
       if (isFieldRequired(fc, "paymentProof") && !nextPaymentProofUrl) {
         return Response.json(
           { error: "Payment screenshot is required" },
@@ -289,7 +322,12 @@ export async function PATCH(req: NextRequest) {
       where: { id: existing.id },
       data: {
         ...rosterData,
+        teamTag: effectiveTeamTag,
         teamLogoUrl: nextLogoUrl,
+        iglBasicInfoUrl: nextIglBasicInfoUrl,
+        player2BasicInfoUrl: nextPlayer2BasicInfoUrl,
+        player3BasicInfoUrl: nextPlayer3BasicInfoUrl,
+        player4BasicInfoUrl: nextPlayer4BasicInfoUrl,
         ...(isResubmit
           ? {
               utrNumber: nextUtrNumber,

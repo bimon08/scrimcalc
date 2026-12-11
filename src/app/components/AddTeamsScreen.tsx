@@ -6,6 +6,7 @@ import { Tournament, Team } from "@/lib/types";
 import { normalizePhoneKey } from "@/lib/phone";
 import { isRemoteImageUrl } from "@/lib/teamLogo";
 import { normalizePastTeamKey } from "@/lib/storage";
+import { sanitizeTeamTag } from "@/lib/registrationValidation";
 import type { PastTeam } from "@/lib/storage";
 
 interface AddForm { name: string; tags: string; phone: string; }
@@ -155,15 +156,22 @@ export default function AddTeamsScreen({
               </div>
               <div className="h-16 rounded-2xl px-3 flex flex-col justify-center" style={{ background:"rgba(255,255,255,0.05)", border:"1px solid rgba(255,255,255,0.08)" }}>
                 <div className="flex items-center justify-between mb-1">
-                  <p className="text-[10px] font-bold tracking-widest" style={{ color:"rgba(139,92,246,0.7)" }}>TAGS</p>
+                  <p className="text-[10px] font-bold tracking-widest" style={{ color:"rgba(139,92,246,0.7)" }}>TEAM TAG</p>
                   <div className="relative group">
                     <HelpCircle className="h-3.5 w-3.5 cursor-help" style={{ color:"rgba(196,181,253,0.3)" }} />
                     <div className="absolute right-0 bottom-5 w-48 text-[10px] leading-relaxed px-2.5 py-2 rounded-xl pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity z-10" style={{ background:"#1e1535", color:"rgba(196,181,253,0.8)", border:"1px solid rgba(124,58,237,0.25)" }}>
-                      Tags are searchable aliases — used in addition to the team name to search for a team.
+                      Short 2–5 character tag (ALL CAPS) used when showing Team Tag on Points Table and Slot List.
                     </div>
                   </div>
                 </div>
-                <input value={addForm.tags} onChange={(e) => { setHasChanges(true); setAddForm((f) => ({ ...f, tags: e.target.value })); }} placeholder="e.g. alpha, squad-1" className="w-full bg-transparent text-white text-xs focus:outline-none" style={{ caretColor:"#a78bfa" }} />
+                <input
+                  value={addForm.tags}
+                  maxLength={5}
+                  onChange={(e) => { setHasChanges(true); setAddForm((f) => ({ ...f, tags: sanitizeTeamTag(e.target.value) })); }}
+                  placeholder="e.g. GODL"
+                  className="w-full bg-transparent text-white text-xs font-bold uppercase tracking-wider focus:outline-none"
+                  style={{ caretColor:"#a78bfa" }}
+                />
               </div>
             </div>
 
@@ -361,6 +369,11 @@ export default function AddTeamsScreen({
                     <p className="text-sm font-semibold truncate text-white">
                       {tournament.splitEnabled && team.group && team.group !== "waiting" && <span className="mr-1 text-[9px] px-1 py-0.5 rounded" style={{ background: "rgba(124,58,237,0.2)", color: "#c4b5fd" }}>{team.group}</span>}
                       {team.name}
+                      {sanitizeTeamTag(team.tags?.[0]) && (
+                        <span className="ml-1.5 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded align-middle" style={{ background: "rgba(139,92,246,0.16)", color: "#c4b5fd" }}>
+                          {sanitizeTeamTag(team.tags?.[0])}
+                        </span>
+                      )}
                     </p>
                     {team.players && team.players.length > 0 && (
                       <p className="text-xs truncate" style={{ color:"rgba(196,181,253,0.45)" }}>{team.players.join(", ")}</p>

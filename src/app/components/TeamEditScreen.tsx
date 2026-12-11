@@ -3,6 +3,7 @@ import React, { useEffect, useRef } from "react";
 import { ChevronDown, Save, Trash2, Pencil, Phone, Tag, TrendingUp, X, BarChart2, Trophy, Hash, ListOrdered, UserPlus, Plus, Minus, ImageIcon, Camera } from "lucide-react";
 import { Team, Tournament } from "@/lib/types";
 import { isRemoteImageUrl, renderNormalizedLogoDataUrl } from "@/lib/teamLogo";
+import { sanitizeTeamTag } from "@/lib/registrationValidation";
 
 interface EditForm { name: string; tags: string; players: string; phone: string; logo: string; }
 
@@ -186,18 +187,20 @@ export default function TeamEditScreen({
               </div>
             </div>
             <div className="flex items-center gap-3 min-w-0">
-              <p className="text-sm font-medium w-20 shrink-0" style={{ color:"rgba(196,181,253,0.6)" }}>Tags</p>
+              <p className="text-sm font-medium w-20 shrink-0" style={{ color:"rgba(196,181,253,0.6)" }}>Team Tag</p>
               <div className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2.5 rounded-2xl overflow-hidden" style={{ background:"rgba(255,255,255,0.05)", border:"1px solid rgba(255,255,255,0.08)" }}>
                 <Tag className="h-3.5 w-3.5 shrink-0" style={{ color:"rgba(196,181,253,0.4)" }} />
                 <input 
-                  value={editTeamForm.tags} 
-                  onChange={(e) => setEditTeamForm((f) => ({ ...f, tags: e.target.value }))} 
+                  value={editTeamForm.tags}
+                  maxLength={5}
+                  onChange={(e) => setEditTeamForm((f) => ({ ...f, tags: sanitizeTeamTag(e.target.value) }))} 
                   onBlur={() => {
-                    const updated = { ...tournament, teams: tournament.teams.map((t) => t.id === liveTeam.id ? { ...t, tags: editTeamForm.tags.split(",").map(tg=>tg.trim()).filter(Boolean) } : t) };
+                    const cleanTag = sanitizeTeamTag(editTeamForm.tags);
+                    const updated = { ...tournament, teams: tournament.teams.map((t) => t.id === liveTeam.id ? { ...t, tags: cleanTag ? [cleanTag] : [] } : t) };
                     save(updated);
                   }}
-                  placeholder="Tags" 
-                  className="flex-1 bg-transparent text-white text-sm focus:outline-none min-w-0" 
+                  placeholder="2–5 chars (e.g. GODL)" 
+                  className="flex-1 bg-transparent text-white text-sm font-bold uppercase tracking-wider focus:outline-none min-w-0" 
                   style={{ caretColor:"#a78bfa" }} 
                 />
               </div>

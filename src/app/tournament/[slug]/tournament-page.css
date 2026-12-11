@@ -636,6 +636,10 @@ body:has(.tp-page) nav.fixed {
 
 .tp-drop-zone:hover { border-color: var(--tc, #ec4899); background: rgba(var(--tc-rgb, 236,72,153), 0.06); }
 
+.tp-drop-zone.compact {
+  padding: 10px 12px;
+}
+
 .tp-drop-zone.has-file {
   border-style: solid;
   border-color: rgba(var(--tc-rgb, 236,72,153), 0.3);
@@ -646,6 +650,13 @@ body:has(.tp-page) nav.fixed {
 .tp-drop-empty {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   color: #d4a0b9;
+}
+
+.tp-drop-empty.compact {
+  flex-direction: row;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
 }
 
 .tp-drop-text { font-size: 13px; font-weight: 600; color: #9ca3af; }
@@ -1035,6 +1046,22 @@ body:has(.tp-page) nav.fixed {
   color: #6b7280;
   margin-left: 4px;
   font-weight: 500;
+}
+
+.tp-ss-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  text-decoration: none;
+  vertical-align: middle;
 }
 
 .tp-saved-actions {

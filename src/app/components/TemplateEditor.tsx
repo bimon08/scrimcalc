@@ -14,7 +14,8 @@ import { toast } from "sonner";
 import { exportCardAsImage } from "@/lib/exportCapture";
 import { isRemoteImageUrl } from "@/lib/teamLogo";
 import standingsThemes from "@/lib/standingsThemes";
-import { LogoTogglePill } from "./TeamLogoImg";
+import { TeamNameMode } from "@/lib/registrationValidation";
+import { LogoTogglePill, NameModeTogglePill } from "./TeamLogoImg";
 
 type Theme = (typeof standingsThemes)[0];
 type Format = "square" | "landscape";
@@ -93,6 +94,8 @@ interface TemplateEditorProps {
   onFormatChange: (f: Format) => void;
   showLogos?: boolean;
   onToggleLogos?: () => void;
+  nameMode?: TeamNameMode;
+  onNameModeChange?: (m: TeamNameMode) => void;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════ */
@@ -106,6 +109,8 @@ export default function TemplateEditor({
   onFormatChange,
   showLogos,
   onToggleLogos,
+  nameMode,
+  onNameModeChange,
 }: TemplateEditorProps) {
   const captureRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -319,6 +324,9 @@ export default function TemplateEditor({
 
         {/* Share / Download */}
         <div className="flex items-center gap-1.5">
+          {nameMode && onNameModeChange && (
+            <NameModeTogglePill nameMode={nameMode} onChange={onNameModeChange} />
+          )}
           {showLogos !== undefined && onToggleLogos && (
             <LogoTogglePill showLogos={showLogos} onToggle={onToggleLogos} />
           )}

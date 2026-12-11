@@ -3,13 +3,14 @@ import { useState, useRef, useCallback } from "react";
 import { X, Check, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Tournament, StandingRow } from "@/lib/types";
+import { resolveTeamDisplayLabel } from "@/lib/registrationValidation";
 import { exportCardAsImage } from "@/lib/exportCapture";
 import standingsThemes from "@/lib/standingsThemes";
 import GroupFilterDropdown from "./GroupFilterDropdown";
 import ExportPopover from "./ExportPopover";
 import ThemeCarousel from "./ThemeCarousel";
 import TemplateEditor from "./TemplateEditor";
-import { TeamLogoImg, useShowTeamLogosPreference } from "./TeamLogoImg";
+import { TeamLogoImg, useShowTeamLogosPreference, useTeamNameModePreference } from "./TeamLogoImg";
 import { CardBgImage } from "./CardBgImage";
 
 const APP_NAME = "ScrimCalc";
@@ -31,6 +32,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [format, setFormat] = useState<Format>("landscape");
   const [showLogos, toggleShowLogos] = useShowTeamLogosPreference();
+  const [nameMode, setNameMode] = useTeamNameModePreference();
 
   const handleActiveIndexChange = (i: number) => { setActiveIdx(i); };
 
@@ -59,9 +61,14 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
         matchCount: 0,
       }));
 
-  // Logo lookup by teamId
+  // Logo + team tag lookup by teamId
+  const teamMap = new Map(tournament.teams.map(t => [t.id, t]));
   const logoMap = new Map<string, string>();
   tournament.teams.forEach(t => { if (t.logo) logoMap.set(t.id, t.logo); });
+  const getDisplayTeamName = (teamId: string | undefined, fallbackName: string, sliceFallback = false): string => {
+    const resolved = resolveTeamDisplayLabel(teamId ? teamMap.get(teamId) : undefined, fallbackName, nameMode);
+    return sliceFallback && nameMode === "full" ? resolved.slice(0, 7) : resolved;
+  };
   const teamLogo = (teamId: string | undefined, size: string) => {
     if (!showLogos) return null;
     return <TeamLogoImg logo={teamId ? logoMap.get(teamId) : undefined} fontSize={size} />;
@@ -170,7 +177,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, borderBottom: idx < col.length - 1 ? `1px solid ${t.rowBorder}` : "none", background: `linear-gradient(90deg,${ac}0c 0%,transparent 72%)`, position: "relative", minHeight: 0 }}>
                   <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "2px", background: `${ac}28`, borderRadius: "0 1px 1px 0" }} />
                   <span style={{ width: "16px", textAlign: "center", color: t.rankDefaultText, fontSize: scoreFs, fontWeight: 900, fontFamily: "monospace" }}>{rank}</span>
-                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, paddingLeft: "3px", display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, paddingLeft: "3px", display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getDisplayTeamName(row.teamId, row.teamName, true)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.7 }}>{row.matchCount}</span>
@@ -202,7 +209,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, background: t.tableBg, borderRadius: "5px", border: `1px solid ${t.tableBorder}`, minHeight: 0 }}>
                   <span className="inline-flex items-center justify-center font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), borderRadius: "50%", flexShrink: 0, marginRight: "3px" }}>{rank}</span>
-                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getDisplayTeamName(row.teamId, row.teamName, true)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.7 }}>{row.matchCount}</span>
@@ -234,7 +241,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, borderBottom: idx < col.length - 1 ? `1px solid ${t.rowBorder}` : "none", background: t.rowEven, minHeight: 0 }}>
                   <span className="inline-flex items-center justify-center font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), borderRadius: "50%", flexShrink: 0, marginRight: "3px" }}>{rank}</span>
-                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getDisplayTeamName(row.teamId, row.teamName, true)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.7 }}>{row.matchCount}</span>
@@ -266,7 +273,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, borderBottom: idx < col.length - 1 ? `0.5px solid ${t.rowBorder}22` : "none", background: "transparent", minHeight: 0 }}>
                   <span style={{ width: "20px", textAlign: "left", color: t.legendText, fontSize: fs, fontWeight: 900, fontFamily: "monospace" }}>{String(rank).padStart(2, "0")}.</span>
-                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 500, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 500, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getDisplayTeamName(row.teamId, row.teamName, true)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.55 }}>{row.matchCount}</span>
@@ -302,7 +309,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
                   {/* Left accent stripe */}
                   <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "3px", background: "transparent" }} />
                   <span className="inline-flex items-center justify-center rounded font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), flexShrink: 0, marginRight: "3px", marginLeft: "5px", position: "relative" }}>{rank}</span>
-                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, position: "relative", display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, position: "relative", display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getDisplayTeamName(row.teamId, row.teamName, true)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: dinCol(row.chickenDinners), position: "relative" }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", position: "relative" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace", opacity: 0.7, position: "relative" }}>{row.matchCount}</span>
@@ -334,7 +341,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: rowPad, borderBottom: idx < col.length - 1 ? `1px solid ${t.rowBorder}` : "none", background: idx % 2 === 0 ? t.rowEven : t.rowOdd, fontFamily: "monospace", minHeight: 0 }}>
                   <span style={{ width: "24px", textAlign: "center", color: t.rankDefaultText, fontSize: fs, fontWeight: 700 }}>[{String(rank).padStart(2, "0")}]</span>
-                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 600, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 600, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getDisplayTeamName(row.teamId, row.teamName, true)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, opacity: 0.7 }}>{row.matchCount}</span>
@@ -366,7 +373,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               {col.map((row, idx) => { const rank = ci * perCol + idx + 1; return (
                 <div key={row.teamId} style={{ flex: 1, display: "flex", alignItems: "center", padding: "0 2px", borderBottom: idx < col.length - 1 ? `1px solid ${t.rowBorder}` : "none", background: idx % 2 === 0 ? t.rowEven : t.rowOdd, minHeight: 0 }}>
                   <span className="inline-flex items-center justify-center rounded font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), flexShrink: 0, marginRight: "3px" }}>{rank}</span>
-                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName.slice(0, 7)}</span></span>
+                  <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getDisplayTeamName(row.teamId, row.teamName, true)}</span></span>
                   <span style={{ width: "14px", textAlign: "center", fontSize: fs, fontWeight: 700, fontFamily: "monospace", color: dinCol(row.chickenDinners) }}>{row.chickenDinners}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontWeight: 600, fontFamily: "monospace" }}>{row.placementPoints}</span>
                   <span style={{ width: "16px", textAlign: "center", color: t.cellText, fontSize: fs, fontWeight: 600, fontFamily: "monospace", opacity: 0.7 }}>{row.matchCount}</span>
@@ -424,7 +431,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
                       ? <span style={{ width: rankSize, textAlign: "center", color: t.legendText, fontSize: fs, fontWeight: 900, fontFamily: "monospace" }}>{rank}</span>
                       : <span className="inline-flex items-center justify-center rounded font-black" style={{ width: rankSize, height: rankSize, fontSize: rankFs, background: getRankBg(rank), color: getRankText(rank), flexShrink: 0, marginRight: "2px" }}>{rank}</span>
                     }
-                    <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.teamName}</span></span>
+                    <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, display: "flex", alignItems: "center", gap: "3px" }}>{teamLogo(row.teamId, fs)}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getDisplayTeamName(row.teamId, row.teamName)}</span></span>
                     {!show3cols && <span style={{ width: "13px", textAlign: "center", fontSize: fs, fontFamily: "monospace", color: row.chickenDinners > 0 ? "#facc15" : "rgba(255,255,255,0.15)" }}>{row.chickenDinners}</span>}
                     <span style={{ width: "14px", textAlign: "center", color: t.cellText, fontSize: fs, fontWeight: 600, fontFamily: "monospace" }}>{row.placementPoints}</span>
                     {!show3cols && <span style={{ width: "13px", textAlign: "center", color: t.cellText, fontSize: fs, fontFamily: "monospace" }}>{row.totalKills}</span>}
@@ -445,12 +452,12 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
     const medalStyle = (_r: number) => ({ bg: t.rankDefault, color: t.rankDefaultText });
     const icon = type === "warhead" ? "💀" : "🔫";
     if (t.layout === "minimal") {
-      return <div>{data.map((item, idx) => { const label = type === "warhead" ? item.teamName : item.name; const val = type === "warhead" ? item.totalKills : item.kills; return <div key={item.teamId ?? label} className="flex items-center" style={{ padding: "5px 8px", borderBottom: `1px solid ${t.rowBorder}20` }}><span style={{ width: "18px", textAlign: "center", color: t.legendText, fontSize: "10px", fontWeight: 900, marginRight: "8px" }}>{idx + 1}</span><span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: "11px", fontWeight: 600, display: "flex", alignItems: "center", gap: "5px" }}>{type === "warhead" && teamLogo(item.teamId, "10px")}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span></span><span style={{ color: t.cellText, fontSize: "13px", fontWeight: 900, fontFamily: "monospace" }}>{val}</span></div>; })}</div>;
+      return <div>{data.map((item, idx) => { const label = type === "warhead" ? getDisplayTeamName(item.teamId, item.teamName ?? "") : item.name; const val = type === "warhead" ? item.totalKills : item.kills; return <div key={item.teamId ?? label} className="flex items-center" style={{ padding: "5px 8px", borderBottom: `1px solid ${t.rowBorder}20` }}><span style={{ width: "18px", textAlign: "center", color: t.legendText, fontSize: "10px", fontWeight: 900, marginRight: "8px" }}>{idx + 1}</span><span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: "11px", fontWeight: 600, display: "flex", alignItems: "center", gap: "5px" }}>{type === "warhead" && teamLogo(item.teamId, "10px")}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span></span><span style={{ color: t.cellText, fontSize: "13px", fontWeight: 900, fontFamily: "monospace" }}>{val}</span></div>; })}</div>;
     }
     return (
       <div className="overflow-hidden rounded-xl" style={{ backgroundColor: t.tableBg, border: `1px solid ${t.tableBorder}` }}>
         <div style={{ background: `linear-gradient(90deg,${t.headerBg},transparent)`, padding: "7px 12px", borderBottom: `1px solid ${t.rowBorder}` }}><div style={{ display: "flex", justifyContent: "space-between", fontSize: "8px", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: t.headerText }}><span>Rank · {type === "warhead" ? "Team" : "Player"}</span><span>Kills</span></div></div>
-        {data.map((item, idx) => { const m = medalStyle(idx + 1); const label = type === "warhead" ? item.teamName : item.name; const val = type === "warhead" ? item.totalKills : item.kills; return <div key={item.teamId ?? label} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 12px", borderBottom: `1px solid ${t.rowBorder}`, background: idx % 2 === 0 ? t.rowEven : t.rowOdd }}><span style={{ background: m.bg, color: m.color, borderRadius: "6px", width: "22px", height: "22px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", fontWeight: 900, flexShrink: 0 }}>{idx + 1}</span><span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: "12px", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px" }}>{type === "warhead" && teamLogo(item.teamId, "11px")}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span></span><span style={{ color: t.cellText, fontSize: "14px", fontWeight: 900, fontFamily: "monospace" }}>{val}</span><span style={{ color: t.legendText, fontSize: "9px" }}>{icon}</span></div>; })}
+        {data.map((item, idx) => { const m = medalStyle(idx + 1); const label = type === "warhead" ? getDisplayTeamName(item.teamId, item.teamName ?? "") : item.name; const val = type === "warhead" ? item.totalKills : item.kills; return <div key={item.teamId ?? label} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "7px 12px", borderBottom: `1px solid ${t.rowBorder}`, background: idx % 2 === 0 ? t.rowEven : t.rowOdd }}><span style={{ background: m.bg, color: m.color, borderRadius: "6px", width: "22px", height: "22px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "10px", fontWeight: 900, flexShrink: 0 }}>{idx + 1}</span><span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: "12px", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px" }}>{type === "warhead" && teamLogo(item.teamId, "11px")}<span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span></span><span style={{ color: t.cellText, fontSize: "14px", fontWeight: 900, fontFamily: "monospace" }}>{val}</span><span style={{ color: t.legendText, fontSize: "9px" }}>{icon}</span></div>; })}
       </div>
     );
   };
@@ -764,6 +771,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
         onFormatChange={setFormat}
         showLogos={showLogos}
         onToggleLogos={toggleShowLogos}
+        nameMode={nameMode}
+        onNameModeChange={setNameMode}
       />
     );
   }
@@ -776,20 +785,25 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
           <p className="text-xs font-bold tracking-widest text-white/30">STANDINGS</p>
           {tournament.splitEnabled && <GroupFilterDropdown value={groupFilter} onChange={setGroupFilter} groupCount={tournament.groupCount ?? 2} showFinal={tournament.teams.some(t => t.group === "final")} />}
         </div>
-        <ExportPopover onShare={() => capture(false)} onDownload={() => capture(true)} format={format} onFormatChange={setFormat}>
+        <ExportPopover onShare={() => capture(false)} onDownload={() => capture(true)} format={format} onFormatChange={setFormat} nameMode={nameMode} onNameModeChange={setNameMode}>
           <button
             type="button"
             onClick={toggleShowLogos}
-            className="w-full flex items-center justify-between px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10 transition-colors"
+            aria-pressed={showLogos}
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors active:scale-95"
+            style={{
+              background: showLogos ? "rgba(245,158,11,0.14)" : "rgba(255,255,255,0.04)",
+              color: showLogos ? "#fbbf24" : "rgba(255,255,255,0.65)",
+            }}
           >
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-1.5">
               <ImageIcon className="h-3.5 w-3.5" />
-              Team logos
+              Logos
             </span>
-            <span className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${
+            <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center transition-all ${
               showLogos ? "bg-amber-500 border-amber-500" : "border-white/30"
             }`}>
-              {showLogos && <Check className="h-3 w-3 text-black" strokeWidth={3} />}
+              {showLogos && <Check className="h-2.5 w-2.5 text-black" strokeWidth={3} />}
             </span>
           </button>
         </ExportPopover>

@@ -3,13 +3,14 @@ import { useState, useCallback, useRef } from "react";
 import { X, Check, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Tournament } from "@/lib/types";
+import { resolveTeamDisplayLabel } from "@/lib/registrationValidation";
 import { exportCardAsImage } from "@/lib/exportCapture";
 import standingsThemes from "@/lib/standingsThemes";
 import GroupFilterDropdown from "./GroupFilterDropdown";
 import ExportPopover from "./ExportPopover";
 import ThemeCarousel from "./ThemeCarousel";
 import TemplateEditor from "./TemplateEditor";
-import { TeamLogoImg, useShowTeamLogosPreference } from "./TeamLogoImg";
+import { TeamLogoImg, useShowTeamLogosPreference, useTeamNameModePreference } from "./TeamLogoImg";
 import { CardBgImage } from "./CardBgImage";
 
 const APP_NAME = "ScrimCalc";
@@ -31,6 +32,10 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
   const [startSlotStr, setStartSlotStr] = useState("3");
   const [showRoster, setShowRoster]     = useState(false);
   const [showLogos, toggleShowLogos]    = useShowTeamLogosPreference();
+  const [nameMode, setNameMode]         = useTeamNameModePreference();
+
+  const getSlotTeamLabel = (row: (typeof tournament.teams)[number]) =>
+    resolveTeamDisplayLabel(row, row.name, nameMode);
 
   const startSlot = Math.max(1, parseInt(startSlotStr) || 1);
 
@@ -121,7 +126,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                   <span style={{ width: slotW, textAlign: "center", color: ac, fontSize: slotFs, fontWeight: 900, fontFamily: "monospace" }}>{row.slot}</span>
                   <span style={{ width: "68px", color: t.cellText, fontSize: rFs, fontWeight: 700, paddingLeft: "3px", display: "flex", alignItems: "center", gap: "3px", minWidth: 0 }}>
                     {showLogos && <TeamLogoImg logo={row.logo} fontSize={rFs} />}
-                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.name}</span>
+                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getSlotTeamLabel(row)}</span>
                   </span>
                   {padded.map((p, pi) => (
                     <span key={pi} style={{ flex: 1, textAlign: "center", color: p ? t.cellText : "rgba(255,255,255,0.2)", fontSize: rFs, whiteSpace: "nowrap", overflow: "hidden" }}>{p || "—"}</span>
@@ -165,7 +170,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                   </span>
                   <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, paddingLeft: "4px", display: "flex", alignItems: "center", gap: "3px" }}>
                     {showLogos && <TeamLogoImg logo={row.logo} fontSize={fs} />}
-                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.name}</span>
+                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getSlotTeamLabel(row)}</span>
                   </span>
                 </div>
               ))}
@@ -246,7 +251,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                   </span>
                   <span style={{ flex: 1, minWidth: 0, color: t.cellText, fontSize: fs, fontWeight: 700, paddingLeft: "5px", display: "flex", alignItems: "center", gap: "3px" }}>
                     {showLogos && <TeamLogoImg logo={row.logo} fontSize={fs} />}
-                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.name}</span>
+                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{getSlotTeamLabel(row)}</span>
                   </span>
                 </div>
               ))}
@@ -468,6 +473,8 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
         onFormatChange={setFormat}
         showLogos={showLogos}
         onToggleLogos={toggleShowLogos}
+        nameMode={nameMode}
+        onNameModeChange={setNameMode}
       />
     );
   }
@@ -500,49 +507,51 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
           onDownload={() => capture(true)}
           format={format}
           onFormatChange={setFormat}
+          nameMode={nameMode}
+          onNameModeChange={setNameMode}
         >
-          {/* Roster toggle (Landscape only) */}
-          {format === "landscape" && (
+          {/* Logos + Roster toggles on one row */}
+          <div className={`grid ${format === "landscape" ? "grid-cols-2" : "grid-cols-1"} gap-1`}>
             <button
-              onClick={() => setShowRoster(v => !v)}
-              className="w-full flex items-center justify-between px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10 transition-colors border-b border-white/[0.07]"
+              type="button"
+              onClick={toggleShowLogos}
+              aria-pressed={showLogos}
+              className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-colors active:scale-95"
+              style={{
+                background: showLogos ? "rgba(245,158,11,0.14)" : "rgba(255,255,255,0.04)",
+                color: showLogos ? "#fbbf24" : "rgba(255,255,255,0.65)",
+              }}
             >
-              <span className="flex items-center gap-2">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <ImageIcon className="h-3 w-3 shrink-0" />
+              <span>Logos</span>
+              {showLogos && <Check className="h-2.5 w-2.5 shrink-0" strokeWidth={3} />}
+            </button>
+
+            {format === "landscape" && (
+              <button
+                type="button"
+                onClick={() => setShowRoster(v => !v)}
+                aria-pressed={showRoster}
+                className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-colors active:scale-95"
+                style={{
+                  background: showRoster ? "rgba(245,158,11,0.14)" : "rgba(255,255,255,0.04)",
+                  color: showRoster ? "#fbbf24" : "rgba(255,255,255,0.65)",
+                }}
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
                   <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
                 </svg>
-                Roster
-              </span>
-              <span className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${
-                showRoster ? "bg-amber-500 border-amber-500" : "border-white/30"
-              }`}>
-                {showRoster && <Check className="h-3 w-3 text-black" strokeWidth={3} />}
-              </span>
-            </button>
-          )}
-
-          {/* Logos toggle */}
-          <button
-            type="button"
-            onClick={toggleShowLogos}
-            className="w-full flex items-center justify-between px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10 transition-colors border-b border-white/[0.07]"
-          >
-            <span className="flex items-center gap-2">
-              <ImageIcon className="h-3.5 w-3.5" />
-              Team logos
-            </span>
-            <span className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${
-              showLogos ? "bg-amber-500 border-amber-500" : "border-white/30"
-            }`}>
-              {showLogos && <Check className="h-3 w-3 text-black" strokeWidth={3} />}
-            </span>
-          </button>
+                <span>Roster</span>
+                {showRoster && <Check className="h-2.5 w-2.5 shrink-0" strokeWidth={3} />}
+              </button>
+            )}
+          </div>
 
           {/* Start slot */}
-          <div className="flex items-center justify-between px-4 py-2.5">
-            <span className="text-xs font-semibold text-white/70">Start slot</span>
-            <div className="flex items-center gap-1.5">
+          <div className="flex items-center justify-between px-2 py-1 rounded-xl bg-white/[0.04]">
+            <span className="text-[11px] font-semibold text-white/70">Start</span>
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -550,7 +559,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                   const next = Math.max(1, cur - 1);
                   setStartSlotStr(String(next));
                 }}
-                className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 active:scale-95 text-white text-xs font-bold flex items-center justify-center transition-all border border-white/10 cursor-pointer"
+                className="w-5 h-5 rounded-md bg-white/10 hover:bg-white/20 active:scale-95 text-white text-xs font-bold flex items-center justify-center transition-all cursor-pointer"
               >
                 -
               </button>
@@ -563,7 +572,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                   if (!num || num < 1) setStartSlotStr("1");
                   else setStartSlotStr(String(num));
                 }}
-                className="w-10 bg-white/10 border border-white/20 rounded-md text-xs font-bold text-white text-center focus:outline-none focus:border-amber-500/50 py-0.5"
+                className="w-8 bg-white/10 border border-white/15 rounded-md text-[11px] font-bold text-white text-center focus:outline-none focus:border-amber-500/50 py-0.5"
                 min={1}
               />
               <button
@@ -573,7 +582,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                   const next = cur + 1;
                   setStartSlotStr(String(next));
                 }}
-                className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 active:scale-95 text-white text-xs font-bold flex items-center justify-center transition-all border border-white/10 cursor-pointer"
+                className="w-5 h-5 rounded-md bg-white/10 hover:bg-white/20 active:scale-95 text-white text-xs font-bold flex items-center justify-center transition-all cursor-pointer"
               >
                 +
               </button>

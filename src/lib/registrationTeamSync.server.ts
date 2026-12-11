@@ -18,6 +18,7 @@ import {
 export const REG_SYNC_SELECT = {
   id: true,
   teamName: true,
+  teamTag: true,
   teamLogoUrl: true,
   iglName: true,
   whatsapp: true,

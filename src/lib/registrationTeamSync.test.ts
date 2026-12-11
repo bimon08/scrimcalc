@@ -297,4 +297,62 @@ describe("single-storage registrationTeamSync", () => {
     assert.equal(shiftedUpdate.player4Id, null);
     assert.deepEqual(shiftedUpdate.extraPlayers, []);
   });
+
+  it("preserves substitute basicInfoUrl when syncing team edits", () => {
+    const reg: SyncRegistrationWithIds = {
+      ...makeReg({
+        id: "reg-sub-ss",
+        teamName: "Team Alpha",
+        whatsapp: "+91 98765 43210",
+        iglName: "Alpha",
+        player2Ign: "Bravo",
+        player3Ign: "Charlie",
+        player4Ign: "Delta",
+        extraPlayers: [{ ign: "SubOne", id: "5555", basicInfoUrl: "https://cdn.example/sub.jpg" }],
+      }),
+      iglId: "5111",
+      player2Id: "5222",
+      player3Id: "5333",
+      player4Id: "5444",
+    };
+
+    const renamedTeam: Team = {
+      id: "t1",
+      name: "Team Alpha Renamed",
+      phone: "9876543210",
+      players: ["Alpha", "Bravo", "Charlie", "Delta", "SubOne"],
+      registrationId: "reg-sub-ss",
+    };
+    const update = buildRegistrationUpdateFromTeam(renamedTeam, reg);
+    assert.ok(update);
+    assert.deepEqual(update.extraPlayers, [
+      { ign: "SubOne", id: "5555", basicInfoUrl: "https://cdn.example/sub.jpg" },
+    ]);
+  });
+
+  it("hydrates registration teamTag into team.tags and syncs teamTag edits back", () => {
+    const reg: SyncRegistrationWithIds = {
+      ...makeReg({
+        id: "reg-tag-1",
+        teamName: "GodLike Esports",
+        teamTag: "godl",
+        whatsapp: "+91 98765 43210",
+        iglName: "Jonny",
+      }),
+      iglId: "5111",
+      player2Id: null,
+      player3Id: null,
+      player4Id: null,
+    };
+
+    const [hydrated] = hydrateTournamentTeams([], [reg]);
+    assert.deepEqual(hydrated.tags, ["GODL"]);
+
+    const editedUpdate = buildRegistrationUpdateFromTeam(
+      { ...hydrated, tags: ["gl99"] },
+      reg,
+    );
+    assert.ok(editedUpdate);
+    assert.equal(editedUpdate.teamTag, "GL99");
+  });
 });

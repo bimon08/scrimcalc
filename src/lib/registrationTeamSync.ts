@@ -1,10 +1,11 @@
 import { Team } from "./types";
 import { formatStoredPhone, isSamePhone, normalizePhoneKey } from "./phone";
-import { sanitizeExtraPlayers } from "./registrationValidation";
+import { ExtraPlayer, sanitizeExtraPlayers, sanitizeTeamTag } from "./registrationValidation";
 
 export interface SyncRegistrationRecord {
   id: string;
   teamName: string;
+  teamTag?: string | null;
   teamLogoUrl: string | null;
   iglName: string;
   whatsapp: string | null;
@@ -162,7 +163,15 @@ export function buildTeamFromRegistration(
   if (storedMeta?.group) team.group = storedMeta.group;
   if (isSameReg && storedMeta?.slot !== undefined) team.slot = storedMeta.slot;
   if (isSameReg && storedMeta?.notes) team.notes = storedMeta.notes;
-  if (isSameReg && storedMeta?.tags?.length) team.tags = storedMeta.tags;
+  const regTag = sanitizeTeamTag(reg.teamTag);
+  if (regTag) {
+    const restMeta = isSameReg
+      ? (storedMeta?.tags ?? []).filter((tg) => sanitizeTeamTag(tg) !== regTag)
+      : [];
+    team.tags = [regTag, ...restMeta];
+  } else if (isSameReg && storedMeta?.tags?.length) {
+    team.tags = storedMeta.tags;
+  }
   return team;
 }
 
@@ -317,7 +326,8 @@ export function hasTeamSyncFieldsChanged(prev: Team, next: Team): boolean {
     (prev.phone ?? "").trim() !== (next.phone ?? "").trim() ||
     (prev.logo ?? "") !== (next.logo ?? "") ||
     (prev.registrationId ?? undefined) !== (next.registrationId ?? undefined) ||
-    !sameStringArray(prev.players, next.players)
+    !sameStringArray(prev.players, next.players) ||
+    !sameStringArray(prev.tags, next.tags)
   );
 }
 
@@ -483,6 +493,7 @@ export function buildRegistrationUpdateFromTeam(
   existingReg: SyncRegistrationWithIds,
 ): {
   teamName: string;
+  teamTag?: string | null;
   teamLogoUrl: string | null;
   iglName: string;
   iglId: string | null;
@@ -493,7 +504,7 @@ export function buildRegistrationUpdateFromTeam(
   player3Id: string | null;
   player4Ign: string | null;
   player4Id: string | null;
-  extraPlayers: { ign: string; id: string }[];
+  extraPlayers: ExtraPlayer[];
 } | null {
   const nextTeamName = team.name.trim() || existingReg.teamName;
 
@@ -508,7 +519,7 @@ export function buildRegistrationUpdateFromTeam(
     nextPlayers.push(trimmed);
   }
 
-  const oldSlots: Array<{ ign: string; id: string }> = [
+  const oldSlots: Array<{ ign: string; id: string; basicInfoUrl?: string }> = [
     { ign: (existingReg.iglName ?? "").trim(), id: (existingReg.iglId ?? "").trim() },
     { ign: (existingReg.player2Ign ?? "").trim(), id: (existingReg.player2Id ?? "").trim() },
     { ign: (existingReg.player3Ign ?? "").trim(), id: (existingReg.player3Id ?? "").trim() },
@@ -516,14 +527,17 @@ export function buildRegistrationUpdateFromTeam(
     ...sanitizeExtraPlayers(existingReg.extraPlayers).map((ep) => ({
       ign: ep.ign.trim(),
       id: ep.id.trim(),
+      basicInfoUrl: ep.basicInfoUrl?.trim() || undefined,
     })),
   ];
 
-  const oldIdByIgn = new Map<string, string>();
+  const oldSlotByIgn = new Map<string, { id: string; basicInfoUrl?: string }>();
   for (const slot of oldSlots) {
-    if (slot.ign && slot.id) {
+    if (slot.ign && (slot.id || slot.basicInfoUrl)) {
       const k = slot.ign.toLowerCase();
-      if (!oldIdByIgn.has(k)) oldIdByIgn.set(k, slot.id);
+      if (!oldSlotByIgn.has(k)) {
+        oldSlotByIgn.set(k, { id: slot.id, basicInfoUrl: slot.basicInfoUrl });
+      }
     }
   }
 
@@ -531,21 +545,27 @@ export function buildRegistrationUpdateFromTeam(
   const usedIds = new Set<string>();
   const mappedSlots = nextPlayers.map((ign, idx) => {
     const k = ign.toLowerCase();
-    const matchedId = oldIdByIgn.get(k);
-    if (matchedId && !usedIds.has(matchedId)) {
-      usedIds.add(matchedId);
-      return { ign, id: matchedId };
+    const matched = oldSlotByIgn.get(k);
+    if (matched) {
+      if (matched.id && !usedIds.has(matched.id)) {
+        usedIds.add(matched.id);
+        return { ign, id: matched.id, basicInfoUrl: matched.basicInfoUrl };
+      }
+      if (!matched.id && matched.basicInfoUrl) {
+        return { ign, id: "", basicInfoUrl: matched.basicInfoUrl };
+      }
     }
     const oldAtSlot = oldSlots[idx];
-    if (
-      oldAtSlot?.id &&
-      !usedIds.has(oldAtSlot.id) &&
-      (!oldAtSlot.ign || !presentNewIgns.has(oldAtSlot.ign.toLowerCase()))
-    ) {
-      usedIds.add(oldAtSlot.id);
-      return { ign, id: oldAtSlot.id };
+    if (oldAtSlot && (!oldAtSlot.ign || !presentNewIgns.has(oldAtSlot.ign.toLowerCase()))) {
+      if (oldAtSlot.id && !usedIds.has(oldAtSlot.id)) {
+        usedIds.add(oldAtSlot.id);
+        return { ign, id: oldAtSlot.id, basicInfoUrl: oldAtSlot.basicInfoUrl };
+      }
+      if (!oldAtSlot.id && oldAtSlot.basicInfoUrl) {
+        return { ign, id: "", basicInfoUrl: oldAtSlot.basicInfoUrl };
+      }
     }
-    return { ign, id: "" };
+    return { ign, id: "", basicInfoUrl: undefined };
   });
 
   const nextIglName = mappedSlots[0]?.ign || existingReg.iglName;
@@ -556,7 +576,13 @@ export function buildRegistrationUpdateFromTeam(
   const nextP3Id = mappedSlots[2] ? (mappedSlots[2].id || null) : null;
   const nextP4Ign = mappedSlots[3]?.ign ?? null;
   const nextP4Id = mappedSlots[3] ? (mappedSlots[3].id || null) : null;
-  const nextExtra = mappedSlots[4] ? [{ ign: mappedSlots[4].ign, id: mappedSlots[4].id }] : [];
+  const nextExtra: ExtraPlayer[] = mappedSlots[4]
+    ? [
+        mappedSlots[4].basicInfoUrl
+          ? { ign: mappedSlots[4].ign, id: mappedSlots[4].id, basicInfoUrl: mappedSlots[4].basicInfoUrl }
+          : { ign: mappedSlots[4].ign, id: mappedSlots[4].id },
+      ]
+    : [];
 
   const nextWhatsapp =
     team.phone?.trim() && !isSamePhone(team.phone, existingReg.whatsapp)
@@ -573,10 +599,19 @@ export function buildRegistrationUpdateFromTeam(
   const oldExtra = sanitizeExtraPlayers(existingReg.extraPlayers);
   const extraUnchanged =
     oldExtra.length === nextExtra.length &&
-    oldExtra.every((e, i) => e.ign === nextExtra[i].ign && e.id === nextExtra[i].id);
+    oldExtra.every(
+      (e, i) =>
+        e.ign === nextExtra[i].ign &&
+        e.id === nextExtra[i].id &&
+        (e.basicInfoUrl ?? "") === (nextExtra[i].basicInfoUrl ?? ""),
+    );
+
+  const nextTeamTag = sanitizeTeamTag(team.tags?.[0]) || null;
+  const prevTeamTag = sanitizeTeamTag(existingReg.teamTag) || null;
 
   const unchanged =
     nextTeamName === existingReg.teamName &&
+    nextTeamTag === prevTeamTag &&
     (nextLogoUrl ?? null) === (existingReg.teamLogoUrl ?? null) &&
     nextIglName === existingReg.iglName &&
     (nextIglId ?? null) === (existingReg.iglId ?? null) &&
@@ -593,6 +628,7 @@ export function buildRegistrationUpdateFromTeam(
 
   return {
     teamName: nextTeamName,
+    ...(nextTeamTag !== prevTeamTag ? { teamTag: nextTeamTag } : {}),
     teamLogoUrl: nextLogoUrl ?? null,
     iglName: nextIglName,
     iglId: nextIglId,
