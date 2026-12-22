@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { sendRegistrationPush } from "@/lib/webPush";
 import {
   isFieldRequired,
   normalizeFieldConfig,
@@ -206,6 +207,10 @@ export async function POST(req: NextRequest) {
         paymentProofUrl,
         editToken,
       },
+    });
+
+    await sendRegistrationPush(tournament.id, registration.teamName).catch((err) => {
+      console.error("Push notification error:", err);
     });
 
     return Response.json(

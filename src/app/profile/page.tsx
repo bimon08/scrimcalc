@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/authFetch";
 import SubscriptionNudge from "@/components/subscription-gate";
+import { PushNotificationsCard } from "@/components/push-notifications-card";
 import { formatPlanTierLabel, normalizePlanTier } from "@/lib/pricing";
 import { inferImageMimeType, isRemoteImageUrl, preparePaymentProofFile } from "@/lib/teamLogo";
 import {
@@ -371,6 +372,9 @@ export default function ProfilePage() {
             </div>
           </div>
         )}
+
+        {/* Registration Alerts (Web Push) */}
+        <PushNotificationsCard />
 
         {/* Default QR Code Scanner & UPI */}
         <button
