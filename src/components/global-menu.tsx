@@ -13,7 +13,7 @@ export function GlobalMenu() {
 
   if (!mounted) return null;
 
-  const hidden = path.startsWith("/pay/") || path.startsWith("/login");
+  const hidden = path.startsWith("/pay/") || path.startsWith("/login") || path.startsWith("/tournament/");
   const close = () => setOpen(false);
   const go = (href: string) => { close(); router.push(href); };
 

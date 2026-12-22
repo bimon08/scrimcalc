@@ -7,14 +7,7 @@ export const metadata: Metadata = {
 
 export default function TournamentLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      style={{
-        /* Override the global body padding from the app shell */
-        marginTop: "calc(-1 * var(--top-bar-h, 48px))",
-        marginBottom: "calc(-1 * var(--bottom-nav-h, 64px))",
-        minHeight: "100dvh",
-      }}
-    >
+    <div style={{ minHeight: "100dvh" }}>
       {children}
     </div>
   );

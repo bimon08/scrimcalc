@@ -21,7 +21,7 @@ export function BottomNav() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  if (path.startsWith("/pay/")) return null;
+  if (path.startsWith("/pay/") || path.startsWith("/tournament/")) return null;
 
   const tabs = [
     { href: "/", label: "Home", icon: Home },
