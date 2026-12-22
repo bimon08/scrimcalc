@@ -166,15 +166,71 @@ body:has(.tp-page) nav.fixed {
   align-items: center;
   justify-content: center;
   min-height: calc(100dvh - 68px);
-  gap: 12px;
+  width: 100%;
   padding: 20px;
-  color: #9ca3af;
-  font-size: 13px;
+}
+
+.tp-loading-card {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 32px 24px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(var(--tc-rgb, 236,72,153), 0.16);
+  box-shadow: 0 8px 32px rgba(var(--tc-rgb, 236,72,153), 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: tp-popIn 0.45s cubic-bezier(0.22,1,0.36,1) both;
+}
+
+.tp-loading-title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: #1f2937;
+  letter-spacing: -0.01em;
+}
+
+.tp-loading-sub {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+.tp-loading-bars {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tp-loading-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(var(--tc-rgb, 236,72,153), 0.08) 0%,
+    rgba(var(--tc-rgb, 236,72,153), 0.22) 50%,
+    rgba(var(--tc-rgb, 236,72,153), 0.08) 100%
+  );
+  background-size: 200% 100%;
+  animation: tp-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes tp-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 .tp-spinner {
-  width: 32px; height: 32px;
-  border: 3px solid rgba(var(--tc-rgb, 236,72,153), 0.15);
+  width: 36px; height: 36px;
+  border: 3px solid rgba(var(--tc-rgb, 236,72,153), 0.16);
   border-top-color: var(--tc, #ec4899);
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
