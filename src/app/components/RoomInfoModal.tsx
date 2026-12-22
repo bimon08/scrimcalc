@@ -21,7 +21,8 @@ export default function RoomInfoModal({ tournament, save, onClose }: Props) {
     .replace(/\*the tournament\*/g, `*${tournament.name}*`)
     .replace(/for the tournament/g, `for *${tournament.name}*`)
     .replace(/\bjilr\b|\bjillr\b/g, "join");
-  const [waMessage, setWaMessage] = useState(savedMsg || defaultMsg);
+  const isOldDefault = savedMsg.includes("Please join this group to get ID and Password") && !savedMsg.includes("{slot}");
+  const [waMessage, setWaMessage] = useState(isOldDefault || !savedMsg ? defaultMsg : savedMsg);
   const [waGroupLinks, setWaGroupLinks] = useState<Record<string, string>>(tournament.waGroupLinks ?? {});
   const [waLinkTab, setWaLinkTab] = useState(0);
   const sentIds = new Set(tournament.waGroupSent ?? []);
