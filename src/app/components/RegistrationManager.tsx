@@ -1,10 +1,11 @@
 "use client";
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
-  X, Check, XCircle, Clock, MessageCircle, Copy, ChevronDown, ChevronUp,
+  X, Check, XCircle, Clock, Copy, ChevronDown, ChevronUp,
   Image as ImageIcon, Undo2, Link2, ExternalLink, Settings, ClipboardList,
-  Send, Eye, EyeOff, AlertTriangle,
+  Eye, EyeOff, AlertTriangle,
 } from "lucide-react";
+import { WhatsAppIcon } from "@/components/whatsapp-icon";
 import { toast } from "sonner";
 import { authFetch } from "@/lib/authFetch";
 import { Tournament } from "@/lib/types";
@@ -320,9 +321,18 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
     });
   };
 
-  const openWhatsApp = (phone: string) => {
-    const num = toWhatsAppNumber(phone);
-    if (num) window.open(`https://wa.me/${num}`, "_blank");
+  const openWhatsApp = (reg: Registration) => {
+    if (!reg.whatsapp) return;
+    const num = toWhatsAppNumber(reg.whatsapp);
+    if (!num) return;
+    const tName = page?.name || tournamentName;
+    let text = `Hi *${reg.teamName}*, regarding your registration for *${tName}* (pending review): `;
+    if (reg.status === "VERIFIED") {
+      text = `Hi *${reg.teamName}*! ✅\nYour registration for *${tName}* is confirmed!`;
+    } else if (reg.status === "REJECTED") {
+      text = `Hi *${reg.teamName}*, ❌\nYour registration for *${tName}* was rejected. Please check your details/payment and update your registration.`;
+    }
+    window.open(`https://wa.me/${num}?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
   };
 
   const shareWhatsApp = () => {
@@ -655,7 +665,7 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                               {(reg.status === "VERIFIED" || reg.status === "REJECTED") && (
                                 <button onClick={() => updateRegStatus(reg.id, "PENDING")} disabled={isUp} className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-all active:scale-95 disabled:opacity-40" style={{ background: "rgba(251,191,36,0.1)", border: "1px solid rgba(251,191,36,0.25)", color: "#fbbf24" }}><Undo2 className="h-4 w-4" />Move to Pending</button>
                               )}
-                              {reg.whatsapp && <button onClick={() => openWhatsApp(reg.whatsapp!)} className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold transition-all active:scale-95" style={{ background: "rgba(37,211,102,0.1)", border: "1px solid rgba(37,211,102,0.3)", color: "#25d366" }}><MessageCircle className="h-4 w-4" /></button>}
+                              {reg.whatsapp && <button onClick={() => openWhatsApp(reg)} className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold transition-all active:scale-95" style={{ background: "rgba(37,211,102,0.1)", border: "1px solid rgba(37,211,102,0.3)", color: "#25d366" }}><WhatsAppIcon className="h-4 w-4" /></button>}
                             </div>
                           </div>
                         </div>
@@ -873,7 +883,7 @@ export default function RegistrationManager({ tournamentId, tournamentName, onTo
                     <ExternalLink className="h-4 w-4" />Preview Page
                   </button>
                   <button onClick={shareWhatsApp} className="flex items-center justify-center gap-2 py-3 rounded-2xl text-xs font-bold transition-all active:scale-95" style={{ background: "rgba(37,211,102,0.1)", border: "1px solid rgba(37,211,102,0.3)", color: "#25d366" }}>
-                    <Send className="h-4 w-4" />Share via WA
+                    <WhatsAppIcon className="h-4 w-4" />Share via WA
                   </button>
                 </div>
 

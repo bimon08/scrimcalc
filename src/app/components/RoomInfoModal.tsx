@@ -16,7 +16,7 @@ const WaIcon = ({ size = "h-4 w-4", fill = "#25d366" }: { size?: string; fill?: 
 
 export default function RoomInfoModal({ tournament, save, onClose }: Props) {
   const [waGroupLink, setWaGroupLink] = useState(tournament.waGroup ?? "");
-  const defaultMsg = `Hi *{team}*! 🎮\nPlease join this group to get ID and Password for *${tournament.name}*:\n{link}`;
+  const defaultMsg = `Hi *{team}*! 🎮\nYour registration for *${tournament.name}* is confirmed! ✅\nSlot: *#{slot}*\nPlease join this group to get ID and Password:\n{link}`;
   const savedMsg = (tournament.waMessage ?? "")
     .replace(/\*the tournament\*/g, `*${tournament.name}*`)
     .replace(/for the tournament/g, `for *${tournament.name}*`)
@@ -40,18 +40,22 @@ export default function RoomInfoModal({ tournament, save, onClose }: Props) {
 
   const activeLabel = tournament.splitEnabled && waLinkTab > 0 ? tabToLabel(waLinkTab) : null;
 
-  const buildMsg = (team: typeof tournament.teams[number]) => {
+  const buildMsg = (team: typeof tournament.teams[number], idx: number) => {
     const teamGroup = activeLabel ?? (team.group && team.group !== "waiting" ? team.group : null);
     const link = teamGroup ? (waGroupLinks[teamGroup] ?? "").trim() || waGroupLink.trim() : waGroupLink.trim();
-    let msg = waMessage.replace(/\{team\}/g, team.name).replace(/\{link\}/g, link || "—");
+    const slotNum = String(team.slot ?? idx + 1);
+    let msg = waMessage
+      .replace(/\{team\}/g, team.name)
+      .replace(/\{slot\}/g, slotNum)
+      .replace(/\{link\}/g, link || "—");
     if (teamGroup) msg = msg.replace("join this group", `join the *Group ${teamGroup}* group`);
     return msg;
   };
 
-  const sendToLeader = (team: typeof tournament.teams[number]) => {
+  const sendToLeader = (team: typeof tournament.teams[number], idx: number) => {
     const waPhone = toWhatsAppNumber(team.phone);
     if (!waPhone) return;
-    window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(buildMsg(team))}`, "_blank", "noopener,noreferrer");
+    window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(buildMsg(team, idx))}`, "_blank", "noopener,noreferrer");
     const newSent = [...new Set([...sentIds, team.id])];
     const updated = {
       ...tournament, waGroup: waGroupLink.trim(), waMessage, waGroupSent: newSent,
@@ -110,14 +114,18 @@ export default function RoomInfoModal({ tournament, save, onClose }: Props) {
           <div>
             {activeLabel ? (() => {
               const groupLink = (waGroupLinks[activeLabel] ?? "").trim() || "{link}";
-              const preview = waMessage.replace(/\{team\}/g, "TeamName").replace(/\{link\}/g, groupLink).replace("join this group", `join the *Group ${activeLabel}* group`);
+              const preview = waMessage
+                .replace(/\{team\}/g, "TeamName")
+                .replace(/\{slot\}/g, "1")
+                .replace(/\{link\}/g, groupLink)
+                .replace("join this group", `join the *Group ${activeLabel}* group`);
               return <>
                 <p className="text-[10px] font-bold mb-1 uppercase" style={{ color: "rgba(167,139,250,0.45)" }}>Message Preview · Group {activeLabel}</p>
                 <div className="w-full px-3 py-2 rounded-xl text-sm whitespace-pre-wrap" style={{ background: "rgba(124,58,237,0.08)", border: "1px solid rgba(124,58,237,0.2)", color: "rgba(229,213,255,0.6)", lineHeight: 1.5, minHeight: "3.5rem" }}>{preview}</div>
               </>;
             })() : <>
-              <p className="text-[10px] font-bold mb-1 uppercase" style={{ color: "rgba(167,139,250,0.45)" }}>Default Message <span style={{ color: "rgba(167,139,250,0.3)" }}>— use &#123;team&#125; and &#123;link&#125;</span></p>
-              <textarea value={waMessage} onChange={(e) => { setWaMessage(e.target.value); save({ ...tournament, waGroup: waGroupLink.trim(), waMessage: e.target.value } as Tournament & { waGroup: string; waMessage: string }); }} rows={3} className="w-full px-3 py-2 rounded-xl text-sm resize-none focus:outline-none" style={{ background: "rgba(124,58,237,0.08)", border: "1px solid rgba(124,58,237,0.2)", color: "#e9d5ff", caretColor: "#a78bfa" }} />
+              <p className="text-[10px] font-bold mb-1 uppercase" style={{ color: "rgba(167,139,250,0.45)" }}>Default Message <span style={{ color: "rgba(167,139,250,0.3)" }}>— use &#123;team&#125;, &#123;slot&#125; and &#123;link&#125;</span></p>
+              <textarea value={waMessage} onChange={(e) => { setWaMessage(e.target.value); save({ ...tournament, waGroup: waGroupLink.trim(), waMessage: e.target.value } as Tournament & { waGroup: string; waMessage: string }); }} rows={4} className="w-full px-3 py-2 rounded-xl text-sm resize-none focus:outline-none" style={{ background: "rgba(124,58,237,0.08)", border: "1px solid rgba(124,58,237,0.2)", color: "#e9d5ff", caretColor: "#a78bfa" }} />
             </>}
           </div>
         </div>
@@ -132,20 +140,22 @@ export default function RoomInfoModal({ tournament, save, onClose }: Props) {
           </p>
         </div>
         <div className="overflow-y-auto flex-1 px-4 pb-4 space-y-2">
-          {visibleTeams.map((team) => {
+          {visibleTeams.map((team, idx) => {
             const hasPhone = !!team.phone?.trim();
             const sent = sentIds.has(team.id);
+            const slotNum = team.slot ?? idx + 1;
             const gBadge = tournament.splitEnabled && team.group && team.group !== "waiting" && !activeLabel ? team.group : "";
             return (
               <div key={team.id} className="flex items-center gap-3 px-3 py-2.5 rounded-2xl" style={{ background: sent ? "rgba(37,211,102,0.06)" : "rgba(255,255,255,0.03)", border: `1px solid ${sent ? "rgba(37,211,102,0.2)" : "rgba(255,255,255,0.05)"}` }}>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-bold truncate" style={{ color: sent ? "#4ade80" : "white" }}>
+                    <span className="mr-1.5 text-[10px] px-1.5 py-0.5 rounded font-semibold" style={{ background: "rgba(124,58,237,0.22)", color: "#c4b5fd" }}>#{slotNum}</span>
                     {gBadge && <span className="mr-1 text-[9px] px-1 py-0.5 rounded" style={{ background: "rgba(124,58,237,0.2)", color: "#c4b5fd" }}>{gBadge}</span>}{team.name}
                   </p>
                   <p className="text-[11px] truncate" style={{ color: hasPhone ? "rgba(167,139,250,0.5)" : "rgba(167,139,250,0.2)" }}>{hasPhone ? team.phone : "No number"}</p>
                 </div>
                 {hasPhone ? (
-                  <button onClick={() => sendToLeader(team)} disabled={!sent && !(activeLabel ? (waGroupLinks[activeLabel] ?? "").trim() || waGroupLink.trim() : waGroupLink.trim())} className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white press-scale disabled:opacity-30 disabled:cursor-not-allowed" style={{ background: sent ? "rgba(37,211,102,0.2)" : "linear-gradient(135deg,#25d366,#128c7e)", border: sent ? "1px solid rgba(37,211,102,0.4)" : "none", color: sent ? "#4ade80" : "white" }}>
+                  <button onClick={() => sendToLeader(team, idx)} disabled={!sent && !(activeLabel ? (waGroupLinks[activeLabel] ?? "").trim() || waGroupLink.trim() : waGroupLink.trim())} className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white press-scale disabled:opacity-30 disabled:cursor-not-allowed" style={{ background: sent ? "rgba(37,211,102,0.2)" : "linear-gradient(135deg,#25d366,#128c7e)", border: sent ? "1px solid rgba(37,211,102,0.4)" : "none", color: sent ? "#4ade80" : "white" }}>
                     {sent ? "✓ Sent" : <><WaIcon size="h-4 w-4" fill="white" /> Send</>}
                   </button>
                 ) : (
