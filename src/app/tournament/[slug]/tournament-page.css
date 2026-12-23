@@ -1754,7 +1754,10 @@ body:has(.tp-page) nav.fixed {
     scroll-behavior: smooth;
   }
   .tp-center {
-    padding-bottom: 140px;
+    padding-bottom: 80px;
+  }
+  .tp-form-step {
+    height: clamp(430px, 66dvh, 580px);
   }
   .tp-hero-head,
   .tp-banner {
