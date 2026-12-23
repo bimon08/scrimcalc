@@ -1748,6 +1748,34 @@ body:has(.tp-page) nav.fixed {
   }
 }
 
+@media (max-width: 639px) {
+  .tp-page.tp-form-engaged .tp-center {
+    padding-top: 8px;
+    gap: 0;
+  }
+  .tp-page.tp-form-engaged .tp-hero-head,
+  .tp-page.tp-form-engaged .tp-banner,
+  .tp-page.tp-form-engaged .tp-info-bar,
+  .tp-page.tp-form-engaged .tp-bonus,
+  .tp-page.tp-form-engaged .tp-details,
+  .tp-page.tp-form-engaged .tp-about,
+  .tp-page.tp-form-engaged .tp-card-title,
+  .tp-page.tp-form-engaged .tp-autofill-bar {
+    max-height: 0;
+    opacity: 0;
+    margin: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-width: 0;
+    overflow: hidden;
+    pointer-events: none;
+    transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .tp-page.tp-form-engaged .tp-form-step {
+    height: clamp(420px, 68dvh, 620px);
+  }
+}
+
 @media (max-width: 480px) {
   .tp-row2 { grid-template-columns: 1fr; }
   .tp-state-grid { grid-template-columns: 1fr; }

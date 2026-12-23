@@ -676,15 +676,7 @@ export default function TournamentRegistrationPage({
   const [utrNumber, setUtrNumber] = useState("");
   const [showUtrHelp, setShowUtrHelp] = useState(false);
   const formRef = useRef<HTMLFormElement | null>(null);
-  const stepsRef = useRef<HTMLDivElement | null>(null);
-  const focusFormToStepper = () => {
-    if (typeof window === "undefined" || window.innerWidth >= 640) return;
-    const el = stepsRef.current;
-    if (!el) return;
-    if (el.getBoundingClientRect().top > 18) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  };
+  const [formEngaged, setFormEngaged] = useState(false);
   const [declaration, setDeclaration] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [step, setStep] = useState(0);
@@ -1535,7 +1527,7 @@ export default function TournamentRegistrationPage({
 
   return (
     <div
-      className="tp-page"
+      className={`tp-page ${formEngaged ? "tp-form-engaged" : ""}`}
       style={{
         ...themeVars(config.themeColor),
         "--bg-image": `url(${config.backgroundUrl || "/images/est-logo.jpg"})`,
@@ -1692,7 +1684,7 @@ export default function TournamentRegistrationPage({
           )}
 
           {/* Steps */}
-          <div className="tp-steps" ref={stepsRef}>
+          <div className="tp-steps">
             {activeStepLabels.map((t, i) => {
               const canJump = isEditing || Boolean(autoFilledProfile) || i < step;
               return (
@@ -1724,8 +1716,8 @@ export default function TournamentRegistrationPage({
 
           <form
             ref={formRef}
-            onPointerDownCapture={focusFormToStepper}
-            onFocusCapture={focusFormToStepper}
+            onPointerDownCapture={() => setFormEngaged(true)}
+            onFocusCapture={() => setFormEngaged(true)}
             onSubmit={(e) => {
               e.preventDefault();
               if (step < activeSteps.length - 1) setStep(step + 1);
