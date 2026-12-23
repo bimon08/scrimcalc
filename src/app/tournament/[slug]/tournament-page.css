@@ -673,6 +673,7 @@ body:has(.tp-page) nav.fixed {
   gap: 5px;
   margin-bottom: 10px;
   padding: 0;
+  scroll-margin-top: 8px;
 }
 
 .tp-stp {
@@ -1729,6 +1730,24 @@ body:has(.tp-page) nav.fixed {
 }
 
 /* ── Responsive ── */
+@media (min-width: 640px) {
+  .tp-center {
+    max-width: 560px;
+    padding: 20px 20px 40px;
+  }
+  .tp-card {
+    padding: 22px 22px;
+  }
+  .tp-form-step {
+    height: auto;
+    min-height: 360px;
+    max-height: 66dvh;
+    padding-bottom: 12px;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
 @media (max-width: 480px) {
   .tp-row2 { grid-template-columns: 1fr; }
   .tp-state-grid { grid-template-columns: 1fr; }
