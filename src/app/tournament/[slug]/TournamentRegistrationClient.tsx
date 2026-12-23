@@ -124,10 +124,50 @@ function themeVars(color: string): React.CSSProperties {
   } as React.CSSProperties;
 }
 
-/* ── Particles ── */
+/* ── Deterministic pseudo-random helper (SSR-safe) ── */
+function seeded(i: number, salt: number): number {
+  const x = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/* ── Particles (EST Fire Embers & Liquid Sparkles) ── */
 function Particles({ style, color }: { style: string; color: string }) {
   if (style === "none") return null;
   const { r, g, b } = hexToRgb(color);
+
+  if (style === "sparks") {
+    const count = 28;
+    return (
+      <div className="tp-particles" aria-hidden="true">
+        {Array.from({ length: count }).map((_, i) => {
+          const isStar = i % 3 === 0;
+          const isCrimson = i % 4 === 1;
+          const size = isStar ? 8 + seeded(i, 1) * 10 : 3 + seeded(i, 2) * 5;
+          const left = seeded(i, 3) * 100;
+          const delay = seeded(i, 4) * 10;
+          const dur = 6 + seeded(i, 5) * 8;
+          const drift = -60 + seeded(i, 6) * 120;
+          const sway = 18 + seeded(i, 7) * 32;
+
+          return (
+            <span
+              key={i}
+              className={`tp-particle tp-particle-sparks ${isStar ? "is-star" : "is-ember"} ${isCrimson ? "is-crimson" : "is-gold"}`}
+              style={{
+                "--size": `${size.toFixed(1)}px`,
+                "--left": `${left.toFixed(2)}%`,
+                "--delay": `${delay.toFixed(2)}s`,
+                "--dur": `${dur.toFixed(2)}s`,
+                "--drift": `${drift.toFixed(1)}px`,
+                "--rot": `${(seeded(i, 8) * 360).toFixed(0)}deg`,
+                "--sway": `${sway.toFixed(1)}px`,
+              } as React.CSSProperties}
+            />
+          );
+        })}
+      </div>
+    );
+  }
 
   const particleConfig: Record<string, { count: number; gradient: string; shape: string }> = {
     petals: {
@@ -140,11 +180,6 @@ function Particles({ style, color }: { style: string; color: string }) {
       gradient: "radial-gradient(circle, rgba(255,255,255,0.95), rgba(220,230,255,0.6))",
       shape: "50%",
     },
-    sparks: {
-      count: 20,
-      gradient: `radial-gradient(circle, rgba(${r},${g},${b},1), rgba(255,200,50,0.8) 50%, rgba(${r},${g},${b},0.2))`,
-      shape: "50%",
-    },
   };
   const cfg = particleConfig[style] || particleConfig.petals;
 
@@ -155,13 +190,13 @@ function Particles({ style, color }: { style: string; color: string }) {
           key={i}
           className={`tp-particle tp-particle-${style}`}
           style={{
-            "--size": `${style === "snow" ? 4 + Math.random() * 8 : 10 + Math.random() * 18}px`,
-            "--left": `${Math.random() * 100}%`,
-            "--delay": `${Math.random() * 16}s`,
-            "--dur": `${8 + Math.random() * 10}s`,
-            "--drift": `${-80 + Math.random() * 160}px`,
-            "--rot": `${Math.random() * 360}deg`,
-            "--sway": `${30 + Math.random() * 60}px`,
+            "--size": `${(style === "snow" ? 4 + seeded(i, 1) * 8 : 10 + seeded(i, 2) * 18).toFixed(1)}px`,
+            "--left": `${(seeded(i, 3) * 100).toFixed(2)}%`,
+            "--delay": `${(seeded(i, 4) * 16).toFixed(2)}s`,
+            "--dur": `${(8 + seeded(i, 5) * 10).toFixed(2)}s`,
+            "--drift": `${(-80 + seeded(i, 6) * 160).toFixed(1)}px`,
+            "--rot": `${(seeded(i, 7) * 360).toFixed(0)}deg`,
+            "--sway": `${(30 + seeded(i, 8) * 60).toFixed(1)}px`,
             background: cfg.gradient,
             borderRadius: cfg.shape,
           } as React.CSSProperties}
@@ -1220,16 +1255,17 @@ export default function TournamentRegistrationPage({
   };
 
   if (loading) {
-    const loaderColor = initialTheme?.themeColor || "#ec4899";
+    const loaderColor = initialTheme?.themeColor || "#d97706";
     return (
       <div
         className="tp-page"
         style={{
           ...themeVars(loaderColor),
-          "--bg-image": initialTheme?.backgroundUrl ? `url(${initialTheme.backgroundUrl})` : "none",
+          "--bg-image": `url(${initialTheme?.backgroundUrl || "/images/est-logo.jpg"})`,
         } as React.CSSProperties}
       >
-        <Particles style={initialTheme?.particleStyle ?? "none"} color={loaderColor} />
+        <div className="tp-bg-emblem" aria-hidden="true" />
+        <Particles style={initialTheme?.particleStyle ?? "sparks"} color={loaderColor} />
         <div className="tp-center">
           <div className="tp-loading">
             <div className="tp-loading-card">
@@ -1253,7 +1289,15 @@ export default function TournamentRegistrationPage({
 
   if (loadError || !config) {
     return (
-      <div className="tp-page" style={themeVars("#ef4444")}>
+      <div
+        className="tp-page"
+        style={{
+          ...themeVars("#dc2626"),
+          "--bg-image": "url(/images/est-logo.jpg)",
+        } as React.CSSProperties}
+      >
+        <div className="tp-bg-emblem" aria-hidden="true" />
+        <Particles style="sparks" color="#dc2626" />
         <div className="tp-center">
           <div className="tp-error-card">
             <div className="tp-error-icon">✕</div>
@@ -1269,7 +1313,14 @@ export default function TournamentRegistrationPage({
 
   if (!config.isActive && !savedReg) {
     return (
-      <div className="tp-page" style={themeVars(config.themeColor)}>
+      <div
+        className="tp-page"
+        style={{
+          ...themeVars(config.themeColor),
+          "--bg-image": `url(${config.backgroundUrl || "/images/est-logo.jpg"})`,
+        } as React.CSSProperties}
+      >
+        <div className="tp-bg-emblem" aria-hidden="true" />
         <Particles style={config.particleStyle} color={config.themeColor} />
         <div className="tp-center">
           <div className="tp-error-card">
@@ -1322,7 +1373,14 @@ export default function TournamentRegistrationPage({
     };
 
     return (
-      <div className="tp-page" style={themeVars(config.themeColor)}>
+      <div
+        className="tp-page"
+        style={{
+          ...themeVars(config.themeColor),
+          "--bg-image": `url(${config.backgroundUrl || "/images/est-logo.jpg"})`,
+        } as React.CSSProperties}
+      >
+        <div className="tp-bg-emblem" aria-hidden="true" />
         <Particles style={config.particleStyle} color={config.themeColor} />
         <div className="tp-center">
           <div className="tp-success-card">
@@ -1470,9 +1528,10 @@ export default function TournamentRegistrationPage({
       className="tp-page"
       style={{
         ...themeVars(config.themeColor),
-        "--bg-image": config.backgroundUrl ? `url(${config.backgroundUrl})` : "none",
+        "--bg-image": `url(${config.backgroundUrl || "/images/est-logo.jpg"})`,
       } as React.CSSProperties}
     >
+      <div className="tp-bg-emblem" aria-hidden="true" />
       <Particles style={config.particleStyle} color={config.themeColor} />
 
       <div className="tp-center">
@@ -1481,6 +1540,10 @@ export default function TournamentRegistrationPage({
           <LoadingImage src={config.bannerUrl} alt={config.name} className="tp-banner" />
         ) : (
           <div className="tp-hero-head">
+            <div className="tp-hero-emblem">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/images/est-logo.jpg" alt="EST" />
+            </div>
             <span className="tp-hero-badge">
               <span className="tp-hero-dot" />
               Registration Open
