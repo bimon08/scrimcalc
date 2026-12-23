@@ -694,6 +694,17 @@ export default function TournamentRegistrationPage({
   const [step, setStep] = useState(0);
   const [shaking, setShaking] = useState(false);
 
+  const goToStep = (nextStep: number) => {
+    setStep(nextStep);
+    if (typeof window === "undefined") return;
+    const el = stepsRef.current;
+    if (el && el.getBoundingClientRect().top < 0) {
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+  };
+
   const hydrateFromValues = (src: {
     state?: string | null;
     teamName?: string | null;
@@ -1684,7 +1695,7 @@ export default function TournamentRegistrationPage({
               </span>
               <div className="tp-autofill-bar-actions">
                 {step > 0 && (
-                  <button type="button" className="tp-autofill-link" onClick={() => setStep(0)}>
+                  <button type="button" className="tp-autofill-link" onClick={() => goToStep(0)}>
                     Edit Squad
                   </button>
                 )}
@@ -1705,7 +1716,7 @@ export default function TournamentRegistrationPage({
                   className={`tp-stp ${i < step ? "done" : ""} ${i === step ? "cur" : ""}`}
                   style={canJump ? { cursor: "pointer" } : undefined}
                   onClick={() => {
-                    if (canJump) setStep(i);
+                    if (canJump) goToStep(i);
                   }}
                 >
                   <div className="tp-stp-dot">
@@ -1727,11 +1738,12 @@ export default function TournamentRegistrationPage({
           </div>
 
           <form
+            id="tp-reg-form"
             ref={formRef}
             onFocusCapture={handleFormFocusCapture}
             onSubmit={(e) => {
               e.preventDefault();
-              if (step < activeSteps.length - 1) setStep(step + 1);
+              if (step < activeSteps.length - 1) goToStep(step + 1);
               else handleSubmit();
             }}
           >
@@ -2076,7 +2088,7 @@ export default function TournamentRegistrationPage({
                 )}
 
                 {vis(fc, "paymentProof") && (
-                  <div className="tp-field">
+                  <div className={`tp-field ${shaking && req(fc, "paymentProof") && !hasPaymentProof ? "tp-shake-wrap" : ""}`}>
                     <FieldLabel text="Payment Screenshot" fieldKey="paymentProof" fc={fc} />
                     <FileZone
                       id="pp"
@@ -2094,7 +2106,7 @@ export default function TournamentRegistrationPage({
                   </div>
                 )}
 
-                <label className="tp-decl">
+                <label className={`tp-decl ${shaking && !declaration ? "tp-shake" : ""}`}>
                   <input type="checkbox" checked={declaration} onChange={(e) => setDeclaration(e.target.checked)} />
                   <span className="tp-decl-box" />
                   <span className="tp-decl-text">
@@ -2103,54 +2115,6 @@ export default function TournamentRegistrationPage({
                 </label>
               </div>
             )}
-
-            {/* Hints when disabled */}
-            {!canNextForStep() && getStepHints().length > 0 && shaking && (
-              <div className="tp-hints">
-                {getStepHints().map((h) => (
-                  <span key={h} className="tp-hint">
-                    • {h}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Nav */}
-            <div className="tp-form-btns">
-              {step > 0 && (
-                <button type="button" className="tp-btn-secondary" onClick={() => setStep(step - 1)}>
-                  ← Back
-                </button>
-              )}
-              <div style={{ position: "relative", flex: 1 }}>
-                <button type="submit" className={`tp-btn-primary ${!canNextForStep() ? "off" : ""}`} disabled={!canNextForStep() || submitting} style={{ width: "100%" }}>
-                  {submitting
-                    ? isResubmitting
-                      ? "Resubmitting…"
-                      : isEditing
-                        ? "Saving…"
-                        : "Submitting…"
-                    : step < activeSteps.length - 1
-                      ? "Continue →"
-                      : isResubmitting
-                        ? "Resubmit Registration"
-                        : isEditing
-                          ? "Save Roster Changes"
-                          : "Submit Registration"}
-                </button>
-                {!canNextForStep() && !submitting && (
-                  <div
-                    style={{ position: "absolute", inset: 0, cursor: "pointer", zIndex: 2 }}
-                    onClick={() => {
-                      const el = formRef.current?.querySelector(".tp-form-step");
-                      el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-                      setShaking(true);
-                      setTimeout(() => setShaking(false), 600);
-                    }}
-                  />
-                )}
-              </div>
-            </div>
           </form>
         </div>
 
@@ -2179,6 +2143,68 @@ export default function TournamentRegistrationPage({
         )}
 
         {cleanStr(config.footerText) && <footer className="tp-foot">{cleanStr(config.footerText)}</footer>}
+      </div>
+
+      {/* ── Fixed Bottom Action Dock (Always anchored to bottom of display) ── */}
+      <div className="tp-form-dock">
+        <div className="tp-form-dock-inner">
+          {!canNextForStep() && getStepHints().length > 0 && shaking && (
+            <div className="tp-hints">
+              {getStepHints().map((h) => (
+                <span key={h} className="tp-hint">
+                  • {h}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="tp-form-btns">
+            {step > 0 && (
+              <button type="button" className="tp-btn-secondary" onClick={() => goToStep(step - 1)}>
+                ← Back
+              </button>
+            )}
+            <div style={{ position: "relative", flex: 1 }}>
+              <button
+                type="submit"
+                form="tp-reg-form"
+                className={`tp-btn-primary ${!canNextForStep() ? "off" : ""}`}
+                disabled={!canNextForStep() || submitting}
+                style={{ width: "100%" }}
+              >
+                {submitting
+                  ? isResubmitting
+                    ? "Resubmitting…"
+                    : isEditing
+                      ? "Saving…"
+                      : "Submitting…"
+                  : step < activeSteps.length - 1
+                    ? "Continue →"
+                    : isResubmitting
+                      ? "Resubmit Registration"
+                      : isEditing
+                        ? "Save Roster Changes"
+                        : "Submit Registration"}
+              </button>
+              {!canNextForStep() && !submitting && (
+                <div
+                  style={{ position: "absolute", inset: 0, cursor: "pointer", zIndex: 2 }}
+                  onClick={() => {
+                    setShaking(true);
+                    requestAnimationFrame(() => {
+                      const target =
+                        formRef.current?.querySelector(".tp-shake, .tp-shake-wrap, .tp-glow") ||
+                        formRef.current?.querySelector(".tp-decl") ||
+                        formRef.current?.lastElementChild;
+                      target?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    });
+                    setTimeout(() => setShaking(false), 1400);
+                  }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* ── Quick State Selection Popup (for returning saved squads missing State) ── */}
