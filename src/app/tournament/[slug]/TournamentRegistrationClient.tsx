@@ -1544,12 +1544,16 @@ export default function TournamentRegistrationPage({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/images/est-logo.jpg" alt="EST" />
             </div>
-            <span className="tp-hero-badge">
-              <span className="tp-hero-dot" />
-              Registration Open
-            </span>
-            <h1 className="tp-hero-title">{config.name}</h1>
-            {cleanStr(config.subtitle) && <p className="tp-hero-sub">{cleanStr(config.subtitle)}</p>}
+            <div className="tp-hero-meta">
+              <div className="tp-hero-top">
+                <h1 className="tp-hero-title">{config.name}</h1>
+                <span className="tp-hero-badge">
+                  <span className="tp-hero-dot" />
+                  Open
+                </span>
+              </div>
+              {cleanStr(config.subtitle) && <p className="tp-hero-sub">{cleanStr(config.subtitle)}</p>}
+            </div>
           </div>
         )}
 

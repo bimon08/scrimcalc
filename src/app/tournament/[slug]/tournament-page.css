@@ -189,95 +189,113 @@ body:has(.tp-page) nav.fixed {
   z-index: 2;
   max-width: 520px;
   margin: 0 auto;
-  padding: 16px 16px 36px;
+  padding: 10px 12px 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
-/* ── Hero Header ── */
+/* ── Hero Header (Compact Horizontal Liquid Glass) ── */
 .tp-hero-head {
   width: 100%;
-  text-align: center;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px 2px;
-  animation: tp-popIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(32, 16, 20, 0.56) 0%, rgba(14, 7, 10, 0.68) 100%);
+  border: 1px solid rgba(255, 224, 160, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 238, 198, 0.22), 0 8px 24px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  animation: tp-popIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .tp-hero-emblem {
-  width: 58px;
-  height: 58px;
-  border-radius: 18px;
-  padding: 3px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  padding: 2px;
+  flex-shrink: 0;
   background: linear-gradient(145deg, rgba(255, 232, 180, 0.25), rgba(185, 28, 28, 0.25));
   border: 1px solid rgba(253, 224, 71, 0.32);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 245, 215, 0.45),
-    0 10px 24px rgba(0, 0, 0, 0.55),
-    0 0 20px rgba(234, 179, 8, 0.22);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 rgba(255, 245, 215, 0.45), 0 4px 12px rgba(0, 0, 0, 0.45);
   overflow: hidden;
-  margin-bottom: 0;
 }
 
 .tp-hero-emblem img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transform: scale(1.2);
-  border-radius: 14px;
+  transform: scale(1.22);
+  border-radius: 10px;
   display: block;
+}
+
+.tp-hero-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+
+.tp-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .tp-hero-badge {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 10px;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.9px;
+  letter-spacing: 0.7px;
   color: #fde68a;
   background: rgba(255, 255, 255, 0.07);
   border: 1px solid rgba(253, 224, 71, 0.26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 4px 14px rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  padding: 4px 11px;
+  padding: 3px 8px;
   border-radius: 9999px;
 }
 
 .tp-hero-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: #fbbf24;
   box-shadow: 0 0 8px #fbbf24;
 }
 
 .tp-hero-title {
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 800;
-  letter-spacing: -0.025em;
-  line-height: 1.18;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
   margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 65%, #fde68a 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.45);
 }
 
 .tp-hero-sub {
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 500;
-  color: rgba(226, 232, 240, 0.72);
+  color: rgba(226, 232, 240, 0.65);
   margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ── Loading / Error (Liquid Glass) ── */
@@ -628,8 +646,8 @@ body:has(.tp-page) nav.fixed {
     rgba(24, 10, 14, 0.66) 100%
   );
   border: 1px solid rgba(255, 224, 160, 0.2);
-  border-radius: 26px;
-  padding: 18px 16px;
+  border-radius: 24px;
+  padding: 14px 14px;
   box-shadow:
     inset 0 1px 0 rgba(255, 240, 205, 0.28),
     inset 0 -1px 0 rgba(0, 0, 0, 0.45),
@@ -640,47 +658,62 @@ body:has(.tp-page) nav.fixed {
 }
 
 .tp-card-title {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 800;
   color: #f8fafc;
   letter-spacing: -0.02em;
   text-align: center;
-  margin: 0 0 12px;
+  margin: 0 0 8px;
 }
 
-/* ── Steps ── */
+/* ── Steps (Compact Inline Liquid Glass Pills) ── */
 .tp-steps {
   position: relative;
   display: flex;
-  justify-content: space-between;
-  margin-bottom: 14px;
-  padding: 0 4px;
+  gap: 5px;
+  margin-bottom: 10px;
+  padding: 0;
 }
 
 .tp-stp {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 5px;
   z-index: 2;
   flex: 1;
+  padding: 5px 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 224, 160, 0.08);
+  transition: all 0.25s ease;
+}
+
+.tp-stp.cur {
+  background: linear-gradient(135deg, rgba(185, 28, 28, 0.34) 0%, rgba(217, 119, 6, 0.26) 100%);
+  border-color: rgba(251, 191, 36, 0.52);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.25), 0 4px 12px rgba(185, 28, 28, 0.28);
+}
+
+.tp-stp.done {
+  background: rgba(251, 191, 36, 0.08);
+  border-color: rgba(251, 191, 36, 0.22);
 }
 
 .tp-stp-dot {
-  width: 32px;
-  height: 32px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: rgba(226, 232, 240, 0.45);
-  transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
-  position: relative;
-  backdrop-filter: blur(10px);
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(226, 232, 240, 0.55);
+  transition: all 0.25s ease;
+  flex-shrink: 0;
 }
 
 .tp-stp-dot span {
@@ -689,28 +722,21 @@ body:has(.tp-page) nav.fixed {
 
 .tp-stp.cur .tp-stp-dot {
   background: linear-gradient(135deg, #dc2626 0%, #f59e0b 100%);
-  border-color: rgba(254, 240, 138, 0.55);
   color: #fff;
-  transform: scale(1.14);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    0 0 0 4px rgba(245, 158, 11, 0.16),
-    0 6px 18px rgba(220, 38, 38, 0.4);
 }
 
 .tp-stp.done .tp-stp-dot {
   background: linear-gradient(135deg, #b91c1c 0%, #d97706 100%);
-  border-color: rgba(253, 224, 71, 0.35);
   color: #fff;
 }
 
 .tp-stp-label {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.65px;
-  color: rgba(226, 232, 240, 0.4);
-  transition: color 0.3s;
+  letter-spacing: 0.45px;
+  color: rgba(226, 232, 240, 0.48);
+  transition: color 0.25s;
 }
 
 .tp-stp.cur .tp-stp-label {
@@ -719,26 +745,12 @@ body:has(.tp-page) nav.fixed {
 
 .tp-stp.done .tp-stp-label {
   color: #fbbf24;
-  opacity: 0.78;
+  opacity: 0.85;
 }
 
-.tp-stp-track {
-  position: absolute;
-  top: 16px;
-  left: 12%;
-  right: 12%;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
-  z-index: 1;
-  overflow: hidden;
-}
-
+.tp-stp-track,
 .tp-stp-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #dc2626 0%, #f59e0b 100%);
-  border-radius: 3px;
-  transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+  display: none;
 }
 
 /* ── Form ── */
@@ -746,7 +758,7 @@ body:has(.tp-page) nav.fixed {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  height: clamp(320px, 46dvh, 460px);
+  height: clamp(380px, 56dvh, 520px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 4px;
@@ -1417,12 +1429,12 @@ body:has(.tp-page) nav.fixed {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  border-radius: 14px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border-radius: 12px;
   background: rgba(251, 191, 36, 0.08);
   border: 1px solid rgba(251, 191, 36, 0.22);
-  font-size: 11.5px;
+  font-size: 11px;
   color: rgba(241, 245, 249, 0.88);
 }
 
