@@ -761,7 +761,6 @@ body:has(.tp-page) nav.fixed {
   gap: 14px;
   height: clamp(380px, 56dvh, 520px);
   overflow-y: auto;
-  overscroll-behavior: contain;
   padding-right: 4px;
   padding-bottom: 22px;
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
