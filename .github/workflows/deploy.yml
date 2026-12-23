@@ -1,0 +1,75 @@
+name: Deploy to Vercel
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target Vercel environment"
+        required: true
+        default: "production"
+        type: choice
+        options:
+          - production
+          - uat
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Vercel deployment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_UAT_PROJECT_ID: ${{ secrets.VERCEL_UAT_PROJECT_ID }}
+          TARGET_ENV: ${{ inputs.environment }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$TARGET_ENV" = "uat" ]; then
+            PROJECT_ID="$VERCEL_UAT_PROJECT_ID"
+            PROJECT_NAME="scrimcalc-uat"
+          else
+            PROJECT_ID="$VERCEL_PROJECT_ID"
+            PROJECT_NAME="scrimcalc"
+          fi
+
+          RESP=$(curl -sS -X POST "https://api.vercel.com/v13/deployments?teamId=${VERCEL_ORG_ID}" \
+            -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"name\": \"${PROJECT_NAME}\",
+              \"project\": \"${PROJECT_ID}\",
+              \"target\": \"production\",
+              \"gitSource\": {
+                \"type\": \"github\",
+                \"repoId\": 1296791697,
+                \"ref\": \"${GITHUB_REF_NAME}\",
+                \"sha\": \"${GITHUB_SHA}\"
+              }
+            }")
+
+          DEP_ID=$(echo "$RESP" | jq -r '.id // empty')
+          if [ -z "$DEP_ID" ]; then
+            echo "Failed to trigger deployment: $RESP"
+            exit 1
+          fi
+          echo "Triggered deployment: $DEP_ID"
+
+          for i in $(seq 1 24); do
+            sleep 10
+            STATUS_JSON=$(curl -sS -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+              "https://api.vercel.com/v13/deployments/${DEP_ID}?teamId=${VERCEL_ORG_ID}")
+            STATE=$(echo "$STATUS_JSON" | jq -r '.readyState // empty')
+            echo "Attempt $i: $STATE"
+            if [ "$STATE" = "READY" ]; then
+              echo "Live URL(s): $(echo "$STATUS_JSON" | jq -c '.alias')"
+              exit 0
+            elif [ "$STATE" = "ERROR" ] || [ "$STATE" = "CANCELED" ]; then
+              echo "Deployment failed: $STATUS_JSON"
+              exit 1
+            fi
+          done
+
+          echo "Timed out waiting for Vercel deployment"
+          exit 1
