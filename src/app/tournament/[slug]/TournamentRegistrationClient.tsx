@@ -2022,9 +2022,11 @@ export default function TournamentRegistrationPage({
                           </button>
                         </div>
                       )}
-                      <span className="tp-qr-amt">
-                        Fee: <strong>{config.entryFee || "Required"}</strong>
-                      </span>
+                      {config.entryFee && (
+                        <span className="tp-qr-amt">
+                          Fee: <strong>{config.entryFee}</strong>
+                        </span>
+                      )}
                     </div>
                   </div>
                 )}
