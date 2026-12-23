@@ -746,10 +746,13 @@ body:has(.tp-page) nav.fixed {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  height: clamp(235px, 36dvh, 380px);
+  height: clamp(320px, 46dvh, 460px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 4px;
+  padding-bottom: 22px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
   scrollbar-width: thin;
   scrollbar-color: rgba(251, 191, 36, 0.28) transparent;
   animation: tp-slideUp 0.25s ease both;
@@ -993,7 +996,7 @@ body:has(.tp-page) nav.fixed {
 
 .tp-qr-wrap {
   width: 100%;
-  max-width: 300px;
+  max-width: 220px;
   border-radius: 16px;
   overflow: hidden;
   border: 2px solid rgba(251, 191, 36, 0.35);
