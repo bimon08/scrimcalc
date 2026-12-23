@@ -675,6 +675,7 @@ export default function TournamentRegistrationPage({
   const [existingPaymentProofUrl, setExistingPaymentProofUrl] = useState<string | null>(null);
   const [utrNumber, setUtrNumber] = useState("");
   const [showUtrHelp, setShowUtrHelp] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [declaration, setDeclaration] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [step, setStep] = useState(0);
@@ -1713,6 +1714,7 @@ export default function TournamentRegistrationPage({
           </div>
 
           <form
+            ref={formRef}
             onSubmit={(e) => {
               e.preventDefault();
               if (step < activeSteps.length - 1) setStep(step + 1);
@@ -1993,12 +1995,7 @@ export default function TournamentRegistrationPage({
             {/* ── STEP: Payment ── */}
             {activeStepKey === "pay" && (
               <div className="tp-form-step">
-                <h3 className="tp-pay-title">Payment Verification</h3>
-                <p className="tp-pay-instructions">
-                  Please pay the entry fee of <strong>{config.entryFee || "the required amount"}</strong> to the official tournament UPI ID / QR Code below.
-                </p>
-
-                {/* QR */}
+                {/* Full-size QR + UPI */}
                 {(config.qrImageUrl || config.upiId) && (
                   <div className="tp-qr-section">
                     {config.qrImageUrl && (
@@ -2015,18 +2012,16 @@ export default function TournamentRegistrationPage({
                             className="tp-copy-btn"
                             onClick={() => {
                               navigator.clipboard.writeText(config.upiId!);
-                              toast.success("Copied!");
+                              toast.success("UPI ID copied!");
                             }}
                           >
                             Copy
                           </button>
                         </div>
                       )}
-                      {config.entryFee && (
-                        <span className="tp-qr-amt">
-                          Amount: <strong>{config.entryFee}</strong>
-                        </span>
-                      )}
+                      <span className="tp-qr-amt">
+                        Fee: <strong>{config.entryFee || "Required"}</strong>
+                      </span>
                     </div>
                   </div>
                 )}
@@ -2045,7 +2040,7 @@ export default function TournamentRegistrationPage({
                           <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
                           <line x1="12" y1="17" x2="12.01" y2="17" />
                         </svg>
-                        Where to find this?
+                        Where to find?
                       </button>
                     </div>
                     <input
@@ -2078,6 +2073,7 @@ export default function TournamentRegistrationPage({
                       existingLabel="Saved payment proof"
                       onClearExisting={() => setExistingPaymentProofUrl(null)}
                       maxMB={10}
+                      compact
                     />
                   </div>
                 )}
@@ -2101,6 +2097,20 @@ export default function TournamentRegistrationPage({
                   </span>
                 ))}
               </div>
+            )}
+
+            {/* Scroll-to-complete cue on Pay / Squad when items below are still needed */}
+            {!canNextForStep() && (activeStepKey === "pay" || activeStepKey === "squad") && getStepHints().length > 0 && (
+              <button
+                type="button"
+                className="tp-scroll-cue"
+                onClick={() => {
+                  const el = formRef.current?.querySelector(".tp-form-step");
+                  el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                }}
+              >
+                <span>↓ Scroll down: {getStepHints().slice(0, 2).join(" · ")}</span>
+              </button>
             )}
 
             {/* Nav */}
@@ -2130,6 +2140,8 @@ export default function TournamentRegistrationPage({
                   <div
                     style={{ position: "absolute", inset: 0, cursor: "pointer", zIndex: 2 }}
                     onClick={() => {
+                      const el = formRef.current?.querySelector(".tp-form-step");
+                      el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
                       setShaking(true);
                       setTimeout(() => setShaking(false), 600);
                     }}
