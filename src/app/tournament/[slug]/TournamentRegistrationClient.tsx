@@ -2102,20 +2102,6 @@ export default function TournamentRegistrationPage({
               </div>
             )}
 
-            {/* Scroll-to-complete cue on Pay / Squad when items below are still needed */}
-            {!canNextForStep() && (activeStepKey === "pay" || activeStepKey === "squad") && getStepHints().length > 0 && (
-              <button
-                type="button"
-                className="tp-scroll-cue"
-                onClick={() => {
-                  const el = formRef.current?.querySelector(".tp-form-step");
-                  el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-                }}
-              >
-                <span>↓ Scroll down: {getStepHints().slice(0, 2).join(" · ")}</span>
-              </button>
-            )}
-
             {/* Nav */}
             <div className="tp-form-btns">
               {step > 0 && (
