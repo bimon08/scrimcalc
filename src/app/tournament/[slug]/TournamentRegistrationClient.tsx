@@ -677,6 +677,23 @@ export default function TournamentRegistrationPage({
   const [showUtrHelp, setShowUtrHelp] = useState(false);
   const formRef = useRef<HTMLFormElement | null>(null);
   const [formEngaged, setFormEngaged] = useState(false);
+  const touchStartYRef = useRef<number | null>(null);
+  const handlePageTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!formEngaged || typeof window === "undefined" || window.innerWidth >= 640) return;
+    const stepEl = formRef.current?.querySelector(".tp-form-step");
+    const atTop = (!stepEl || stepEl.scrollTop <= 2) && window.scrollY <= 2;
+    touchStartYRef.current = atTop ? e.touches[0].clientY : null;
+  };
+  const handlePageTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (touchStartYRef.current === null) return;
+    if (e.touches[0].clientY - touchStartYRef.current > 75) {
+      setFormEngaged(false);
+      touchStartYRef.current = null;
+    }
+  };
+  const handlePageTouchEnd = () => {
+    touchStartYRef.current = null;
+  };
   const [declaration, setDeclaration] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [step, setStep] = useState(0);
@@ -1528,6 +1545,9 @@ export default function TournamentRegistrationPage({
   return (
     <div
       className={`tp-page ${formEngaged ? "tp-form-engaged" : ""}`}
+      onTouchStart={handlePageTouchStart}
+      onTouchMove={handlePageTouchMove}
+      onTouchEnd={handlePageTouchEnd}
       style={{
         ...themeVars(config.themeColor),
         "--bg-image": `url(${config.backgroundUrl || "/images/est-logo.jpg"})`,
