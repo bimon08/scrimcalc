@@ -9,7 +9,7 @@ import {
   CollabDeleteConfirm, TeamEditScreen, PointSystemModal, EditSheet,
   AddTeamsScreen, AdvancedScreen, SplitScreen, StandingsModal,
   SlotsModal, RoomInfoModal, CalculateScreen, MainView, RulesModal,
-  MatchEditOverlay,
+  MatchEditOverlay, CertificateModal,
 } from "./components";
 import { useCloudSync } from "./hooks/useCloudSync";
 import { useSubscription } from "./hooks/useSubscription";
@@ -152,6 +152,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   const [addScreenSnapshot, setAddScreenSnapshot] = useState<{ teamCount: number; entryFee: number; isActive: boolean } | null>(null);
   const [showSlots, setShowSlots] = useState(false);
   const [showStandings, setShowStandings] = useState(false);
+  const [showCertificate, setShowCertificate] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
 
   const [showPointSystem, setShowPointSystem] = useState(false);
@@ -196,7 +197,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   useEffect(() => {
     const anyOpen =
       showCreate || showAddScreen || !!editingTeam ||
-      showStats || showStandings || showSlots ||
+      showStats || showStandings || showCertificate || showSlots ||
       showPointSystem || showEdit ||
       showAdvanced || showSplit || showMatchEdit;
 
@@ -219,6 +220,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
       if (showAdvanced)   { setShowAdvanced(false); return; }
       if (editingTeam)    { setEditingTeam(null); return; }
       if (showStats)      { setShowStats(false); return; }
+      if (showCertificate){ setShowCertificate(false); return; }
       if (showStandings)  { setShowStandings(false); return; }
       if (showSlots)      { setShowSlots(false); return; }
       if (showPointSystem){ setShowPointSystem(false); return; }
@@ -229,7 +231,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
 
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [showCreate, showAddScreen, editingTeam, showStats, showStandings,
+  }, [showCreate, showAddScreen, editingTeam, showStats, showStandings, showCertificate,
       showSlots, showPointSystem, showEdit, showAdvanced, showSplit, showMatchEdit]);
 
   /**
@@ -259,6 +261,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
       case "tables": setStandingsTab("table"); setShowStandings(true); break;
       case "warheads": setStandingsTab("warhead"); setShowStandings(true); break;
       case "fraggers": setStandingsTab("fraggers"); setShowStandings(true); break;
+      case "certificate": setShowCertificate(true); break;
       case "slots": setShowSlots(true); break;
       case "edit": setShowEdit(true); break;
       case "bookings": setShowBookings(true); break;
@@ -657,7 +660,7 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
   };
 
   // Hide bottom nav when any sheet/modal is open
-  const anyModalOpen = showCreate || showAddScreen || showEdit || showStats || showStandings || showSlots || showPointSystem || showAdvanced || showSplit || showMatchEdit;
+  const anyModalOpen = showCreate || showAddScreen || showEdit || showStats || showStandings || showCertificate || showSlots || showPointSystem || showAdvanced || showSplit || showMatchEdit;
   // Lock body scroll when any modal/overlay is open
   useEffect(() => {
     document.body.dataset.modal = anyModalOpen ? "open" : "";
@@ -1012,6 +1015,11 @@ function AuthenticatedApp({ session }: { session: ReturnType<typeof useSession>[
       {/* STANDINGS MODAL */}
       {showStandings && tournament && (
         <StandingsModal tournament={tournament} standings={standings} standingsTab={standingsTab} groupFilter={groupFilter} setGroupFilter={setGroupFilter} onClose={() => closeOverlay(() => setShowStandings(false))} />
+      )}
+
+      {/* CERTIFICATE MODAL */}
+      {showCertificate && tournament && (
+        <CertificateModal tournament={tournament} standings={standings} groupFilter={groupFilter} setGroupFilter={setGroupFilter} onClose={() => closeOverlay(() => setShowCertificate(false))} />
       )}
 
       {/* SHARE CODE MODAL */}
