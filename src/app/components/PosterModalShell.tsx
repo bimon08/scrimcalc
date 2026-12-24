@@ -17,6 +17,7 @@ import {
   Image as ImageIcon,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import standingsThemes, { type StandingsTheme } from "@/lib/standingsThemes";
@@ -192,6 +193,7 @@ export default function PosterModalShell({
   const previewCardRef = useRef<HTMLDivElement>(null);
   const [previewViewportW, setPreviewViewportW] = useState(0);
   const [previewCardH, setPreviewCardH] = useState(0);
+  const [canScrollMore, setCanScrollMore] = useState(false);
 
   // Customization state (shared seamlessly with live preview & export)
   const [bgColor, setBgColor] = useState("transparent");
@@ -276,6 +278,25 @@ export default function PosterModalShell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isPreviewOpen, visibleThemes.length]);
 
+  const updateScrollHint = useCallback(() => {
+    const el = previewScrollRef.current;
+    if (!el) {
+      setCanScrollMore(false);
+      return;
+    }
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setCanScrollMore(remaining > 12);
+  }, []);
+
+  useEffect(() => {
+    if (!isPreviewOpen) {
+      setCanScrollMore(false);
+      return;
+    }
+    const el = previewScrollRef.current;
+    if (el) el.scrollTop = 0;
+  }, [isPreviewOpen, safeActiveIdx]);
+
   useLayoutEffect(() => {
     if (!isPreviewOpen) return;
     const scrollEl = previewScrollRef.current;
@@ -287,14 +308,26 @@ export default function PosterModalShell({
       const ch = cardEl.offsetHeight;
       if (vw > 0) setPreviewViewportW((prev) => (prev === vw ? prev : vw));
       if (ch > 0) setPreviewCardH((prev) => (prev === ch ? prev : ch));
+      updateScrollHint();
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
+    const raf = requestAnimationFrame(updateScrollHint);
+    scrollEl.addEventListener("scroll", updateScrollHint, { passive: true });
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        cancelAnimationFrame(raf);
+        scrollEl.removeEventListener("scroll", updateScrollHint);
+      };
+    }
     const ro = new ResizeObserver(measure);
     ro.observe(scrollEl);
     ro.observe(cardEl);
-    return () => ro.disconnect();
-  }, [isPreviewOpen, safeActiveIdx, format, hasBgPadding]);
+    return () => {
+      cancelAnimationFrame(raf);
+      scrollEl.removeEventListener("scroll", updateScrollHint);
+      ro.disconnect();
+    };
+  }, [isPreviewOpen, safeActiveIdx, format, hasBgPadding, updateScrollHint]);
 
   const handleCategoryChange = (next: PosterCategory) => {
     setCategory(next);
@@ -1211,77 +1244,96 @@ export default function PosterModalShell({
             </div>
 
             {/* Scrollable enlarged poster */}
-            <div
-              ref={previewScrollRef}
-              className="flex-1 min-h-0 overflow-y-auto px-2.5 py-4 flex justify-center"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setIsPreviewOpen(false);
-              }}
-            >
+            <div className="relative flex-1 min-h-0 flex flex-col">
               <div
-                style={{
-                  margin: "auto",
-                  width: `${Math.round(targetDisplayW)}px`,
-                  height: scaledH ? `${scaledH}px` : undefined,
-                  flexShrink: 0,
+                ref={previewScrollRef}
+                className="flex-1 min-h-0 overflow-y-auto px-2.5 py-4 flex justify-center"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setIsPreviewOpen(false);
                 }}
               >
                 <div
-                  ref={previewCardRef}
                   style={{
-                    width: `${baseW}px`,
-                    transform: `scale(${lightboxScale})`,
-                    transformOrigin: "top left",
-                    borderRadius: hasBgPadding ? "12px" : "16px",
-                    overflow: "hidden",
-                    background: bgColor === "transparent" ? "transparent" : bgColor,
-                    padding: hasBgPadding ? "12px" : "0px",
-                    boxShadow: "0 24px 60px rgba(0,0,0,0.75)",
+                    margin: "auto",
+                    width: `${Math.round(targetDisplayW)}px`,
+                    height: scaledH ? `${scaledH}px` : undefined,
+                    flexShrink: 0,
                   }}
                 >
                   <div
+                    ref={previewCardRef}
                     style={{
-                      position: "relative",
-                      borderRadius: hasBgPadding ? "10px" : undefined,
+                      width: `${baseW}px`,
+                      transform: `scale(${lightboxScale})`,
+                      transformOrigin: "top left",
+                      borderRadius: hasBgPadding ? "12px" : "16px",
                       overflow: "hidden",
+                      background: bgColor === "transparent" ? "transparent" : bgColor,
+                      padding: hasBgPadding ? "12px" : "0px",
+                      boxShadow: "0 24px 60px rgba(0,0,0,0.75)",
                     }}
                   >
-                    <div style={{ filter: filterString }}>
-                      {renderCard(effectiveTheme, { isActive: true, cardWidth: `${baseW}px` })}
-                    </div>
-                    {logos.map((logo) => {
-                      const cp = SHAPE_CLIP[logo.shape];
-                      return (
-                        <div
-                          key={logo.id}
-                          style={{
-                            position: "absolute",
-                            left: logo.x,
-                            top: logo.y,
-                            width: logo.width,
-                            height: logo.height,
-                            zIndex: 20,
-                            pointerEvents: "none",
-                          }}
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={logo.src}
-                            alt=""
-                            crossOrigin={isRemoteImageUrl(logo.src) ? "anonymous" : undefined}
-                            draggable={false}
+                    <div
+                      style={{
+                        position: "relative",
+                        borderRadius: hasBgPadding ? "10px" : undefined,
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div style={{ filter: filterString }}>
+                        {renderCard(effectiveTheme, { isActive: true, cardWidth: `${baseW}px` })}
+                      </div>
+                      {logos.map((logo) => {
+                        const cp = SHAPE_CLIP[logo.shape];
+                        return (
+                          <div
+                            key={logo.id}
                             style={{
-                              width: "100%",
-                              height: "100%",
-                              objectFit: "cover",
-                              clipPath: cp,
-                              WebkitClipPath: cp,
+                              position: "absolute",
+                              left: logo.x,
+                              top: logo.y,
+                              width: logo.width,
+                              height: logo.height,
+                              zIndex: 20,
+                              pointerEvents: "none",
                             }}
-                          />
-                        </div>
-                      );
-                    })}
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={logo.src}
+                              alt=""
+                              crossOrigin={isRemoteImageUrl(logo.src) ? "anonymous" : undefined}
+                              draggable={false}
+                              style={{
+                                width: "100%",
+                                height: "100%",
+                                objectFit: "cover",
+                                clipPath: cp,
+                                WebkitClipPath: cp,
+                              }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
+                </div>
+              </div>
+
+              {/* Bottom fade + scroll hint when poster extends below fold */}
+              <div
+                aria-hidden={!canScrollMore}
+                className={`pointer-events-none absolute inset-x-0 bottom-0 h-24 flex items-end justify-center pb-3 transition-opacity duration-200 ${
+                  canScrollMore ? "opacity-100" : "opacity-0"
+                }`}
+                style={{
+                  background:
+                    "linear-gradient(180deg, rgba(4,3,7,0) 0%, rgba(4,3,7,0.68) 48%, rgba(4,3,7,0.96) 100%)",
+                }}
+              >
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-black/75 border border-white/15 px-3.5 py-1.5 text-[11px] font-medium text-white/90 shadow-lg backdrop-blur-md">
+                  <ChevronDown className="h-3.5 w-3.5 text-[#c49bff] animate-bounce" />
+                  <span>Scroll to see more</span>
                 </div>
               </div>
             </div>
