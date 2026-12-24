@@ -296,6 +296,51 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
       return `4/${(4 * heightRatio).toFixed(2)}`;
     })();
 
+    const renderOniBrushBadge = (label: string, width: string, fontSize: string, minHeight: string) => (
+      <span
+        style={{
+          position: "relative",
+          width,
+          height: "84%",
+          minHeight,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        }}
+      >
+        <svg
+          viewBox="0 0 24 20"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
+        >
+          <path
+            d="M1.2 3.4 L4.4 0.8 L22.4 1.2 L23.5 15.8 L19.8 19.3 L1.8 18.8 L0.6 14.0 Z"
+            fill="#eab308"
+          />
+          <path
+            d="M2.2 4.0 L4.9 1.6 L21.4 2.0 L22.3 15.0 L19.0 18.1 L2.7 17.7 L1.6 13.6 Z"
+            fill="#fde047"
+          />
+          <path d="M5.0 2.3 L20.0 2.6 L18.2 4.5 L4.1 4.2 Z" fill="#fef08a" opacity="0.72" />
+        </svg>
+        <span
+          style={{
+            position: "relative",
+            zIndex: 1,
+            color: t.badgeText,
+            fontFamily: condFont,
+            fontSize,
+            fontWeight: 900,
+            lineHeight: 1,
+          }}
+        >
+          {label}
+        </span>
+      </span>
+    );
+
     const renderOniHeader = () => (
       <div style={{ flexShrink: 0, marginBottom: isWide ? "3px" : "5px" }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", minHeight: "12px", marginBottom: "1px" }}>
@@ -316,8 +361,27 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
           </div>
           <div style={{ minWidth: "44px", display: "flex", justifyContent: "flex-end" }}>
             {groupText && (
-              <span style={{ fontSize: "5.5px", fontWeight: 900, color: t.badgeText, background: t.badgeBg, borderRadius: "3px", padding: "1px 4px", letterSpacing: "0.06em" }}>
-                {groupText}
+              <span
+                style={{
+                  position: "relative",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: "1.5px 6px",
+                }}
+              >
+                <svg
+                  viewBox="0 0 60 20"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                  style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
+                >
+                  <path d="M5 1.5 L57 1.2 L59 14.5 L53 18.8 L2 18.5 L0.8 6.5 Z" fill="#eab308" />
+                  <path d="M6 2.5 L55 2.2 L56.8 14.0 L52 17.5 L3.4 17.2 L2.2 6.8 Z" fill="#fde047" />
+                </svg>
+                <span style={{ position: "relative", zIndex: 1, fontSize: "5.5px", fontWeight: 900, color: t.badgeText, letterSpacing: "0.06em", lineHeight: 1 }}>
+                  {groupText}
+                </span>
               </span>
             )}
           </div>
@@ -371,7 +435,28 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
         <div style={{ fontSize: "5px", fontWeight: 700, letterSpacing: "0.24em", color: "rgba(255,255,255,0.9)", textAlign: "center" }}>
           BATTLE . SURVIVE . CONQUER!
         </div>
-        <div style={{ width: "56%", height: "1.5px", background: "linear-gradient(90deg, transparent, #facc15, transparent)" }} />
+        <svg
+          viewBox="0 0 240 14"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          style={{ width: "62%", height: "6px", display: "block", flexShrink: 0 }}
+        >
+          <path
+            d="M4 8.3 L18 6.5 L31 7.3 L48 5.2 L65 6.0 L86 4.7 L103 5.5 L124 3.6 L142 4.5 L161 3.9 L180 5.1 L197 4.8 L215 6.2 L236 7.4 L217 8.4 L199 8.0 L181 9.4 L159 8.6 L138 9.8 L116 8.8 L95 9.6 L73 8.4 L51 9.4 L32 8.7 L15 9.0 Z"
+            fill="#eab308"
+          />
+          <path
+            d="M18 7.8 L39 6.3 L62 6.0 L91 5.0 L121 4.2 L149 4.5 L178 5.4 L204 6.5 L224 7.4 L201 8.1 L172 8.6 L143 8.4 L112 8.7 L78 8.3 L44 8.5 Z"
+            fill="#fde047"
+          />
+          <path
+            d="M52 6.9 L88 6.0 L126 5.2 L162 5.7 L194 6.7 L172 7.4 L132 7.1 L90 7.4 Z"
+            fill="#fef9c3"
+            opacity="0.75"
+          />
+          <path d="M225 6.8 L239 7.3 L228 8.1 Z" fill="#fde047" opacity="0.88" />
+          <circle cx="2" cy="8.3" r="1.1" fill="#facc15" opacity="0.75" />
+        </svg>
         <div style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: "10px" }}>
           <span style={{ width: "44px", fontSize: "5px", fontWeight: 700, color: "rgba(255,228,230,0.8)" }}>
             {showRoster ? `${totalPlayers} Players` : ""}
@@ -443,25 +528,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                       border: `1px solid ${t.rowBorder}`,
                     }}
                   >
-                    <span
-                      style={{
-                        width: slotW,
-                        height: "84%",
-                        minHeight: "9px",
-                        borderRadius: "2.5px",
-                        background: t.badgeBg,
-                        color: t.badgeText,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontFamily: condFont,
-                        fontSize: "6.5px",
-                        fontWeight: 900,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {String(row.slot).padStart(2, "0")}
-                    </span>
+                    {renderOniBrushBadge(String(row.slot).padStart(2, "0"), slotW, "6.5px", "9px")}
                     <span style={{ width: teamW, paddingLeft: "3px", fontSize: rFs, fontWeight: 700, color: "#ffffff", display: "flex", alignItems: "center", gap: "2px", minWidth: 0 }}>
                       {showLogos && (
                         <span style={{ width: "9px", height: "9px", borderRadius: "2px", background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
@@ -521,26 +588,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                       gap: "3px",
                     }}
                   >
-                    <span
-                      style={{
-                        width: slotW,
-                        height: "84%",
-                        minHeight: "10px",
-                        borderRadius: "2.5px",
-                        background: t.badgeBg,
-                        color: t.badgeText,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontFamily: condFont,
-                        fontSize: numCols === 3 ? "6.8px" : "7.8px",
-                        fontWeight: 900,
-                        lineHeight: 1,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {String(row.slot).padStart(2, "0")}
-                    </span>
+                    {renderOniBrushBadge(String(row.slot).padStart(2, "0"), slotW, numCols === 3 ? "6.8px" : "7.8px", "10px")}
 
                     {showLogos && (
                       <span style={{ width: `${logoPx}px`, height: `${logoPx}px`, borderRadius: "2px", background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
@@ -586,21 +634,58 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
             <div style={{ display: "flex", justifyContent: "center", marginBottom: "-5px", position: "relative", zIndex: 2, flexShrink: 0 }}>
               <span
                 style={{
-                  background: "linear-gradient(180deg, #fde047 0%, #eab308 100%)",
-                  color: "#1a0a06",
-                  borderRadius: "4px",
-                  padding: "2px 12px",
-                  fontSize: "6px",
-                  fontWeight: 900,
-                  letterSpacing: "0.1em",
-                  boxShadow: "0 2px 8px rgba(0,0,0,0.45)",
+                  position: "relative",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: "2.5px 18px 2.5px",
                 }}
               >
-                {pillLabel}
+                <svg
+                  viewBox="0 0 180 26"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                  style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
+                >
+                  <path
+                    d="M15 3.2 L38 2.2 L72 3.0 L110 2.0 L146 2.9 L165 2.4 L177 14.5 L172 22.8 L156 24.0 L118 23.2 L74 24.2 L32 23.3 L12 24.0 L4 15.2 Z"
+                    fill="#7c2d12"
+                    opacity="0.45"
+                  />
+                  <path
+                    d="M14 1.8 L42 1.0 L76 2.1 L114 0.9 L149 1.9 L166 1.2 L176 13.0 L170 21.2 L152 22.2 L114 21.4 L70 22.3 L29 21.4 L10 22.1 L3 13.4 Z"
+                    fill="#eab308"
+                  />
+                  <path
+                    d="M16 3.0 L45 2.0 L82 3.0 L118 1.9 L152 2.8 L164 2.4 L172 12.6 L166 19.6 L146 20.6 L108 19.8 L64 20.6 L28 19.8 L13 20.4 L7 13.0 Z"
+                    fill="#fde047"
+                  />
+                  <path
+                    d="M20 4.0 L58 3.2 L102 3.9 L148 3.2 L161 4.2 L154 6.2 L106 5.6 L56 6.2 L22 5.6 Z"
+                    fill="#fef08a"
+                    opacity="0.8"
+                  />
+                  <path d="M1 12.2 L7 10.6 L6 14.6 Z" fill="#facc15" opacity="0.85" />
+                  <path d="M179 13.2 L173 10.8 L173 15.4 Z" fill="#facc15" opacity="0.85" />
+                </svg>
+                <span
+                  style={{
+                    position: "relative",
+                    zIndex: 1,
+                    color: "#1a0a06",
+                    fontSize: "6px",
+                    fontWeight: 900,
+                    letterSpacing: "0.1em",
+                    lineHeight: 1.05,
+                  }}
+                >
+                  {pillLabel}
+                </span>
               </span>
             </div>
             <div
               style={{
+                position: "relative",
                 flex: 1,
                 minHeight: 0,
                 display: "flex",
@@ -611,6 +696,18 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
                 padding: "9px 5px 5px",
               }}
             >
+              <svg viewBox="0 0 16 16" aria-hidden="true" style={{ position: "absolute", top: "-1px", left: "-1px", width: "11px", height: "11px", pointerEvents: "none" }}>
+                <path d="M1 12 L1 3.6 L3.6 1 L12 1 L9.6 2.6 L4.2 2.6 L2.6 4.2 L2.6 9.6 Z" fill="#fde047" opacity="0.82" />
+              </svg>
+              <svg viewBox="0 0 16 16" aria-hidden="true" style={{ position: "absolute", top: "-1px", right: "-1px", width: "11px", height: "11px", pointerEvents: "none" }}>
+                <path d="M4 1 L12.4 1 L15 3.6 L15 12 L13.4 9.6 L13.4 4.2 L11.8 2.6 L6.4 2.6 Z" fill="#fde047" opacity="0.82" />
+              </svg>
+              <svg viewBox="0 0 16 16" aria-hidden="true" style={{ position: "absolute", bottom: "-1px", left: "-1px", width: "11px", height: "11px", pointerEvents: "none" }}>
+                <path d="M1 4 L1 12.4 L3.6 15 L12 15 L9.6 13.4 L4.2 13.4 L2.6 11.8 L2.6 6.4 Z" fill="#fde047" opacity="0.82" />
+              </svg>
+              <svg viewBox="0 0 16 16" aria-hidden="true" style={{ position: "absolute", bottom: "-1px", right: "-1px", width: "11px", height: "11px", pointerEvents: "none" }}>
+                <path d="M15 4 L15 12.4 L12.4 15 L4 15 L6.4 13.4 L11.8 13.4 L13.4 11.8 L13.4 6.4 Z" fill="#fde047" opacity="0.82" />
+              </svg>
               {renderOniPanel()}
             </div>
           </div>
