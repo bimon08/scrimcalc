@@ -1219,7 +1219,12 @@ export default function CertificateModal({
       onClose={onClose}
       headerRight={
         tournament.splitEnabled ? (
-          <GroupFilterDropdown tournament={tournament} value={groupFilter} onChange={setGroupFilter} />
+          <GroupFilterDropdown
+            value={groupFilter}
+            onChange={setGroupFilter}
+            groupCount={tournament.groupCount ?? 2}
+            showFinal={tournament.teams.some((t) => t.group === "final")}
+          />
         ) : undefined
       }
       format={format}
