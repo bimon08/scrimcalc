@@ -1,6 +1,6 @@
 "use client";
 import { useState, useRef, useEffect, useLayoutEffect, ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2 } from "lucide-react";
 import standingsThemes from "@/lib/standingsThemes";
 
 type Theme = typeof standingsThemes[0];
@@ -17,6 +17,7 @@ interface Props {
   cardWidth?: string;
   showDots?: boolean;
   onActiveIndexChange?: (index: number) => void;
+  onActiveCardClick?: () => void;
 }
 
 export default function ThemeCarousel({
@@ -29,6 +30,7 @@ export default function ThemeCarousel({
   cardWidth,
   showDots = true,
   onActiveIndexChange,
+  onActiveCardClick,
 }: Props) {
   const maxIdx = Math.max(0, themes.length - 1);
   const [rawIdx, setRawIdx] = useState(() =>
@@ -42,6 +44,7 @@ export default function ThemeCarousel({
   // Track touch start to detect intentional left/right swipe
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
+  const touchMovedRef = useRef(false);
   const stripRef = useRef<HTMLDivElement>(null);
   const activeCardContentRef = useRef<HTMLDivElement>(null);
   const idxRef = useRef(idx);
@@ -56,6 +59,12 @@ export default function ThemeCarousel({
     setRawIdx(clamped);
     onActiveIndexChange?.(clamped);
   };
+
+  // Sync when parent updates active index externally (e.g. from full-screen preview)
+  useEffect(() => {
+    const clamped = Math.max(0, Math.min(initialIndex, maxIdx));
+    setRawIdx((prev) => (prev === clamped ? prev : clamped));
+  }, [initialIndex, maxIdx]);
 
   // Sync active index if themes shrink so parent stays aligned
   useEffect(() => {
@@ -104,11 +113,13 @@ export default function ThemeCarousel({
     const onTouchStart = (e: TouchEvent) => {
       touchStartX.current = e.touches[0].clientX;
       touchStartY.current = e.touches[0].clientY;
+      touchMovedRef.current = false;
     };
 
     const onTouchMove = (e: TouchEvent) => {
       const dx = Math.abs(e.touches[0].clientX - touchStartX.current);
       const dy = Math.abs(e.touches[0].clientY - touchStartY.current);
+      if (dx > 10 || dy > 10) touchMovedRef.current = true;
       if (dx > dy && dx > 8) e.preventDefault();
     };
 
@@ -118,6 +129,7 @@ export default function ThemeCarousel({
       const dx = touch.clientX - touchStartX.current;
       const dy = Math.abs(touch.clientY - touchStartY.current);
       if (Math.abs(dx) > 36 && Math.abs(dx) > dy) {
+        touchMovedRef.current = true;
         const next = Math.max(
           0,
           Math.min(idxRef.current + (dx < 0 ? 1 : -1), maxIdxRef.current),
@@ -127,6 +139,9 @@ export default function ThemeCarousel({
           onChangeRef.current?.(next);
         }
       }
+      setTimeout(() => {
+        touchMovedRef.current = false;
+      }, 120);
     };
 
     strip.addEventListener("touchstart", onTouchStart, { passive: true });
@@ -229,8 +244,16 @@ export default function ThemeCarousel({
                   width: hasMeasure ? `${visualW}px` : fallbackW,
                   height: peek && visualH > 0 ? `${visualH}px` : undefined,
                   opacity: peek && !isActive ? 0.86 : 1,
+                  cursor: isActive && onActiveCardClick ? "zoom-in" : peek && !isActive ? "pointer" : undefined,
                 }}
-                onClick={peek && !isActive ? () => goTo(i) : undefined}
+                onClick={() => {
+                  if (touchMovedRef.current) return;
+                  if (peek && !isActive) {
+                    goTo(i);
+                  } else if (isActive) {
+                    onActiveCardClick?.();
+                  }
+                }}
               >
                 <div
                   ref={isActive ? activeCardContentRef : undefined}
@@ -243,6 +266,20 @@ export default function ThemeCarousel({
                 >
                   {renderCard(t, i, isActive, hasMeasure ? baseW : undefined)}
                 </div>
+
+                {isActive && onActiveCardClick && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onActiveCardClick();
+                    }}
+                    aria-label="View poster larger"
+                    className="absolute bottom-2 right-2 z-20 w-7 h-7 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white/85 hover:text-white hover:bg-black/80 flex items-center justify-center shadow-lg transition-all active:scale-90"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}

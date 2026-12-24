@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef, useCallback, useEffect, type ReactNode } from "react";
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, type ReactNode } from "react";
 import {
   X,
   Search,
@@ -15,6 +15,8 @@ import {
   Tag,
   Type,
   Image as ImageIcon,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import standingsThemes, { type StandingsTheme } from "@/lib/standingsThemes";
@@ -184,6 +186,12 @@ export default function PosterModalShell({
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [activeSheet, setActiveSheet] = useState<"color" | "background" | "more" | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+
+  const previewScrollRef = useRef<HTMLDivElement>(null);
+  const previewCardRef = useRef<HTMLDivElement>(null);
+  const [previewViewportW, setPreviewViewportW] = useState(0);
+  const [previewCardH, setPreviewCardH] = useState(0);
 
   // Customization state (shared seamlessly with live preview & export)
   const [bgColor, setBgColor] = useState("transparent");
@@ -242,6 +250,51 @@ export default function PosterModalShell({
       : format === "square"
         ? "min(320px, 76vw, 41dvh)"
         : "min(370px, 82vw)";
+
+  const handleActiveCardTap = useCallback(() => {
+    if (selectedLogoId) {
+      setSelectedLogoId(null);
+      return;
+    }
+    if (showModeMenu) {
+      setShowModeMenu(false);
+      return;
+    }
+    setIsPreviewOpen(true);
+  }, [selectedLogoId, showModeMenu]);
+
+  useEffect(() => {
+    if (!isPreviewOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsPreviewOpen(false);
+      else if (e.key === "ArrowLeft") setActiveIdx((i) => Math.max(0, i - 1));
+      else if (e.key === "ArrowRight") {
+        setActiveIdx((i) => Math.min(Math.max(0, visibleThemes.length - 1), i + 1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isPreviewOpen, visibleThemes.length]);
+
+  useLayoutEffect(() => {
+    if (!isPreviewOpen) return;
+    const scrollEl = previewScrollRef.current;
+    const cardEl = previewCardRef.current;
+    if (!scrollEl || !cardEl) return;
+
+    const measure = () => {
+      const vw = scrollEl.clientWidth;
+      const ch = cardEl.offsetHeight;
+      if (vw > 0) setPreviewViewportW((prev) => (prev === vw ? prev : vw));
+      if (ch > 0) setPreviewCardH((prev) => (prev === ch ? prev : ch));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(scrollEl);
+    ro.observe(cardEl);
+    return () => ro.disconnect();
+  }, [isPreviewOpen, safeActiveIdx, format, hasBgPadding]);
 
   const handleCategoryChange = (next: PosterCategory) => {
     setCategory(next);
@@ -427,10 +480,6 @@ export default function PosterModalShell({
     return (
       <div
         ref={activeWrap ? captureRef : undefined}
-        onClick={() => {
-          if (selectedLogoId) setSelectedLogoId(null);
-          if (showModeMenu) setShowModeMenu(false);
-        }}
         style={{
           width: resolvedWidth,
           position: "relative",
@@ -470,6 +519,7 @@ export default function PosterModalShell({
                   touchAction: "none",
                 }}
                 onPointerDown={(e) => handleLogoPointerDown(e, logo.id)}
+                onClick={(e) => e.stopPropagation()}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -614,7 +664,7 @@ export default function PosterModalShell({
           {showInfo && (
             <div className="mt-2 rounded-2xl bg-[#181522] border border-white/10 px-3.5 py-2.5 text-xs text-white/75 flex items-start justify-between gap-3">
               <span>
-                Swipe cards to browse styles. Use <strong className="text-white">Color</strong>, <strong className="text-white">Background</strong>, and <strong className="text-white">More</strong> above to customize, then save or share below.
+                Swipe cards to browse styles or tap the center poster to view full size. Use <strong className="text-white">Color</strong>, <strong className="text-white">Background</strong>, and <strong className="text-white">More</strong> above to customize, then save or share below.
               </span>
               <button type="button" onClick={() => setShowInfo(false)} className="text-white/45 hover:text-white shrink-0">
                 <X className="h-3.5 w-3.5" />
@@ -679,6 +729,7 @@ export default function PosterModalShell({
           cardWidth={cardWidth}
           showDots={false}
           onActiveIndexChange={setActiveIdx}
+          onActiveCardClick={handleActiveCardTap}
         />
 
         {/* Selected sponsor logo shape toolbar */}
@@ -1119,6 +1170,167 @@ export default function PosterModalShell({
           </div>
         </div>
       )}
+
+      {/* Full-screen poster preview lightbox */}
+      {isPreviewOpen && visibleThemes[safeActiveIdx] && (() => {
+        const previewTheme = visibleThemes[safeActiveIdx];
+        const effectiveTheme = customBgImage ? { ...previewTheme, bgImage: customBgImage } : previewTheme;
+        const fallbackBaseW = format === "poster" ? 300 : format === "square" ? 320 : 370;
+        const baseW = captureRef.current?.offsetWidth || fallbackBaseW;
+        const targetDisplayW = previewViewportW > 0
+          ? Math.min(520, Math.max(240, previewViewportW - (previewViewportW < 640 ? 20 : 64)))
+          : Math.min(440, Math.round(baseW * 1.35));
+        const lightboxScale = targetDisplayW / baseW;
+        const scaledH = previewCardH > 0 ? Math.round(previewCardH * lightboxScale) : undefined;
+
+        return (
+          <div
+            className="fixed inset-0 z-[70] flex flex-col bg-black/95 backdrop-blur-md"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${previewTheme.name} full preview`}
+          >
+            {/* Top header bar */}
+            <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-white/10">
+              <div className="min-w-0 flex items-center gap-2">
+                <span className="text-sm font-bold text-white truncate">{previewTheme.name}</span>
+                {visibleThemes.length > 1 && (
+                  <span className="text-[11px] font-semibold text-white/50 tabular-nums shrink-0">
+                    {safeActiveIdx + 1} / {visibleThemes.length}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPreviewOpen(false)}
+                aria-label="Close preview"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors active:scale-95"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Scrollable enlarged poster */}
+            <div
+              ref={previewScrollRef}
+              className="flex-1 min-h-0 overflow-y-auto px-2.5 py-4 flex justify-center"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setIsPreviewOpen(false);
+              }}
+            >
+              <div
+                style={{
+                  margin: "auto",
+                  width: `${Math.round(targetDisplayW)}px`,
+                  height: scaledH ? `${scaledH}px` : undefined,
+                  flexShrink: 0,
+                }}
+              >
+                <div
+                  ref={previewCardRef}
+                  style={{
+                    width: `${baseW}px`,
+                    transform: `scale(${lightboxScale})`,
+                    transformOrigin: "top left",
+                    borderRadius: hasBgPadding ? "12px" : "16px",
+                    overflow: "hidden",
+                    background: bgColor === "transparent" ? "transparent" : bgColor,
+                    padding: hasBgPadding ? "12px" : "0px",
+                    boxShadow: "0 24px 60px rgba(0,0,0,0.75)",
+                  }}
+                >
+                  <div
+                    style={{
+                      position: "relative",
+                      borderRadius: hasBgPadding ? "10px" : undefined,
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div style={{ filter: filterString }}>
+                      {renderCard(effectiveTheme, { isActive: true, cardWidth: `${baseW}px` })}
+                    </div>
+                    {logos.map((logo) => {
+                      const cp = SHAPE_CLIP[logo.shape];
+                      return (
+                        <div
+                          key={logo.id}
+                          style={{
+                            position: "absolute",
+                            left: logo.x,
+                            top: logo.y,
+                            width: logo.width,
+                            height: logo.height,
+                            zIndex: 20,
+                            pointerEvents: "none",
+                          }}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={logo.src}
+                            alt=""
+                            crossOrigin={isRemoteImageUrl(logo.src) ? "anonymous" : undefined}
+                            draggable={false}
+                            style={{
+                              width: "100%",
+                              height: "100%",
+                              objectFit: "cover",
+                              clipPath: cp,
+                              WebkitClipPath: cp,
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom bar: Prev/Next + Share / Save */}
+            <div className="shrink-0 border-t border-white/10 bg-[#0d0b14]/95 px-4 py-3 flex items-center gap-2">
+              {visibleThemes.length > 1 && (
+                <div className="flex items-center gap-1.5 mr-1">
+                  <button
+                    type="button"
+                    disabled={safeActiveIdx <= 0}
+                    onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
+                    aria-label="Previous poster"
+                    className="w-10 h-10 rounded-full bg-white/[0.07] border border-white/10 text-white disabled:opacity-30 flex items-center justify-center hover:bg-white/15 active:scale-95 transition-all"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safeActiveIdx >= visibleThemes.length - 1}
+                    onClick={() => setActiveIdx((i) => Math.min(visibleThemes.length - 1, i + 1))}
+                    aria-label="Next poster"
+                    className="w-10 h-10 rounded-full bg-white/[0.07] border border-white/10 text-white disabled:opacity-30 flex items-center justify-center hover:bg-white/15 active:scale-95 transition-all"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleExport(false)}
+                className="px-4 py-2.5 rounded-full bg-[#241d31] hover:bg-[#302641] border border-white/10 text-[#e9d5ff] font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all active:scale-[0.98]"
+              >
+                <Share2 className="h-4 w-4" />
+                <span>Share</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExport(true)}
+                className="flex-1 py-2.5 rounded-full bg-[#e9d5ff] hover:bg-[#f3e8ff] text-[#1a1026] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+              >
+                <Download className="h-4 w-4" />
+                <span>Save Image</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
