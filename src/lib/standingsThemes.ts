@@ -4,7 +4,7 @@ export interface StandingsTheme {
   id: string;
   name: string;
   layout: ThemeLayout;
-  posterVariant?: "frost" | "oni" | "volt";
+  posterVariant?: "frost" | "oni" | "volt" | "glacier";
   // Background
   bg: string;           // CSS background (gradient or solid)
   bgImage?: string;     // optional background-image url
@@ -145,6 +145,40 @@ const themes: StandingsTheme[] = [
     footerAccent: "#facc15",
     legendText: "rgba(250,204,21,0.9)",
     previewColors: ["#11131a", "#facc15"],
+  },
+  // Poster 4. Glacier Frost (Esports Poster matching PointCalc bright icy arctic white & dark teal theme)
+  {
+    id: "glacier-frost",
+    name: "Glacier Frost",
+    layout: "poster",
+    posterVariant: "glacier",
+    bg: "#d9ecf8",
+    bgImage: "/images/bg_glacier_frost.jpg",
+    overlay: "linear-gradient(180deg,rgba(236,246,255,0.28) 0%,rgba(224,242,254,0.08) 46%,rgba(8,28,40,0.44) 100%)",
+    titleColor: "#0e3044",
+    titleShadow: "0 1px 10px rgba(255,255,255,0.7)",
+    badgeBg: "#0c2d3e",
+    badgeBorder: "rgba(186,230,253,0.75)",
+    badgeText: "#ffffff",
+    tableBg: "rgba(232,245,255,0.82)",
+    tableBorder: "rgba(186,230,253,0.9)",
+    headerBg: "rgba(236,247,255,0.88)",
+    headerBorder: "rgba(148,195,224,0.7)",
+    headerText: "#0e3044",
+    rowEven: "rgba(12,46,64,0.94)",
+    rowOdd: "rgba(18,58,79,0.94)",
+    rowBorder: "rgba(186,230,253,0.42)",
+    cellText: "#ffffff",
+    rank1: "#ffffff",
+    rank2: "#0e3044",
+    rank3: "#0e3044",
+    rankDefault: "#ffffff",
+    rankDefaultText: "#0e3044",
+    accentColor: "#38bdf8",
+    footerText: "rgba(255,255,255,0.9)",
+    footerAccent: "#bae6fd",
+    legendText: "#0e3044",
+    previewColors: ["#e2f1fc", "#0c2d3e"],
   },
   // 1. Default Violet (current)
   {

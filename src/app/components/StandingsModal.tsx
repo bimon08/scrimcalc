@@ -1395,9 +1395,682 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
     );
   };
 
+  const renderGlacierPosterCard = (t: Theme) => {
+    const isWide = format === "landscape";
+    const condFont = "'Barlow Condensed', 'Inter', sans-serif";
+    const activeRestCount =
+      activeTab === "table"
+        ? Math.max(0, filteredStandings.length - 1)
+        : activeTab === "warhead"
+          ? Math.max(0, Math.min(19, warheadData.length - 1))
+          : Math.max(0, Math.min(19, topFraggers.length - 1));
+    const cardAspect = (() => {
+      if (isWide) return "16/9";
+      if (format === "square") return "1/1";
+      if (activeRestCount <= 12) return "4/5";
+      const heightRatio = Math.min(2.35, 1.25 + (activeRestCount - 12) * 0.058);
+      return `4/${(4 * heightRatio).toFixed(2)}`;
+    })();
+    const modeSubLabel =
+      activeTab === "table"
+        ? "SCRIMS"
+        : activeTab === "warhead"
+          ? "SCRIMS · TEAM KILLS"
+          : "SCRIMS · TOP FRAGGERS";
+    const groupText =
+      tournament.splitEnabled && groupFilter !== "all"
+        ? groupFilter === "final"
+          ? "FINAL"
+          : `GROUP ${groupFilter}`
+        : "";
+    const headerTitle = tournament.name || "Event Name";
+    const titleSize = isWide
+      ? headerTitle.length > 20 ? "15px" : "18px"
+      : headerTitle.length > 22 ? "15px" : headerTitle.length > 14 ? "18px" : "21px";
+
+    const renderGlacierHeader = () => (
+      <div style={{ flexShrink: 0, marginBottom: isWide ? "3px" : "5px" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", minHeight: "11px", marginBottom: "1px" }}>
+          <span style={{ fontSize: "5.4px", fontWeight: 700, color: "#102e42", minWidth: "48px" }}>
+            {posterMeta.weekDay.trim()}
+          </span>
+          <div style={{ textAlign: "center", flex: 1, padding: "0 4px" }}>
+            {posterMeta.organiser.trim() && (
+              <>
+                <div style={{ fontSize: "7.2px", fontWeight: 700, color: "#0e3044", lineHeight: 1.05 }}>
+                  {posterMeta.organiser.trim()}
+                </div>
+                <div style={{ fontSize: "3.8px", fontWeight: 700, letterSpacing: "0.28em", color: "#1e455e", marginTop: "1px" }}>
+                  PRESENTS
+                </div>
+              </>
+            )}
+          </div>
+          <div style={{ minWidth: "48px", display: "flex", justifyContent: "flex-end" }}>
+            {groupText && (
+              <span style={{ fontSize: "5.2px", fontWeight: 800, color: "#ffffff", background: "#0c2d3e", borderRadius: "2.5px", padding: "1px 4px", letterSpacing: "0.06em" }}>
+                {groupText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div style={{ textAlign: "center" }}>
+          <div
+            style={{
+              fontFamily: condFont,
+              fontSize: titleSize,
+              fontWeight: 900,
+              color: t.titleColor,
+              textShadow: t.titleShadow,
+              letterSpacing: "0.02em",
+              lineHeight: 0.92,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {headerTitle}
+          </div>
+          <div
+            style={{
+              fontSize: isWide ? "6px" : "7.2px",
+              fontWeight: 800,
+              letterSpacing: "0.24em",
+              color: "#163b52",
+              textTransform: "uppercase",
+              lineHeight: 1.15,
+              marginTop: "2px",
+            }}
+          >
+            {modeSubLabel}
+          </div>
+        </div>
+      </div>
+    );
+
+    const renderGlacierFooter = () => (
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: isWide ? "3px" : "5px", minHeight: "14px" }}>
+        {posterMeta.gameLabel.trim() ? (
+          <span
+            style={{
+              fontFamily: condFont,
+              fontSize: "6.8px",
+              fontWeight: 900,
+              letterSpacing: "0.05em",
+              color: "#ffffff",
+              textTransform: "uppercase",
+              lineHeight: 1,
+            }}
+          >
+            {posterMeta.gameLabel.trim()}
+          </span>
+        ) : <span />}
+        <div
+          style={{
+            flex: 1,
+            maxWidth: "56%",
+            height: "13px",
+            borderRadius: "4px",
+            background: "rgba(9,28,40,0.52)",
+            border: "1px solid rgba(186,230,253,0.3)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            padding: "0 7px",
+          }}
+        >
+          <span style={{ fontSize: "5.5px", fontWeight: 700, letterSpacing: "0.08em", color: t.footerText }}>
+            {APP_NAME}
+          </span>
+        </div>
+      </div>
+    );
+
+    const renderGlacierBody = () => {
+      if (activeTab === "table") {
+        if (filteredStandings.length === 0) {
+          return (
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+              <span style={{ fontSize: "26px" }}>📊</span>
+              <p style={{ color: "#0e3044", fontWeight: 700, fontSize: "11px" }}>No standings yet</p>
+            </div>
+          );
+        }
+
+        const top = filteredStandings[0];
+        const rest = filteredStandings.slice(1);
+        const twoCol = isWide;
+        const perColCount = twoCol ? Math.ceil(rest.length / 2) : rest.length;
+        const cols = twoCol
+          ? [rest.slice(0, perColCount), rest.slice(perColCount)].filter((c) => c.length > 0)
+          : rest.length > 0 ? [rest] : [];
+
+        const isTightSquare = format === "square" && rest.length > 14;
+        const rowFs = twoCol
+          ? (perColCount > 11 ? "5.6px" : "6.3px")
+          : isTightSquare
+            ? (rest.length > 18 ? "5.3px" : "6px")
+            : (rest.length > 12 ? "6.6px" : "7.2px");
+        const rowGap = twoCol || isTightSquare ? "1.5px" : "2px";
+        const logoBox = twoCol ? 10 : isTightSquare ? 10 : (rest.length > 12 ? 11 : 12);
+        const rankW = twoCol ? "13px" : "15px";
+        const statW = twoCol ? "11px" : "14px";
+        const totalW = twoCol ? "16px" : "20px";
+
+        return (
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            {/* Hero #1 row matching PointCalc Glacier style */}
+            <div style={{ flexShrink: 0, display: "flex", alignItems: "stretch", gap: "3.5px", marginBottom: rest.length > 0 ? "3.5px" : "0px", height: isWide ? "24px" : "29px" }}>
+              <div
+                style={{
+                  width: isWide ? "24px" : "29px",
+                  borderRadius: "4.5px",
+                  background: "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(218,238,252,0.9) 100%)",
+                  border: "1px solid rgba(255,255,255,0.98)",
+                  boxShadow: "0 2px 6px rgba(12,45,62,0.16)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  overflow: "hidden",
+                  padding: "2px",
+                }}
+              >
+                {showLogos ? (
+                  <TeamLogoImg logo={logoMap.get(top.teamId)} fontSize="13px" sizePx={isWide ? 19 : 22} />
+                ) : (
+                  <span style={{ fontFamily: condFont, fontSize: isWide ? "13px" : "16px", fontWeight: 900, color: "#0c2d3e", lineHeight: 1 }}>
+                    01
+                  </span>
+                )}
+              </div>
+
+              <div
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  borderRadius: "4.5px",
+                  background: "linear-gradient(180deg, #0b2d3e 0%, #15455d 55%, #0c3143 100%)",
+                  border: "1px solid rgba(186,230,253,0.48)",
+                  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 6px rgba(8,28,40,0.24)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: "0 6px",
+                }}
+              >
+                <span style={{ color: "#ffffff", fontSize: isWide ? "8px" : "9.5px", fontWeight: 800, letterSpacing: "0.02em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {getDisplayTeamName(top.teamId, top.teamName)}
+                </span>
+              </div>
+
+              <div style={{ width: isWide ? "56px" : "62px", display: "flex", flexDirection: "column", justifyContent: "space-between", flexShrink: 0 }}>
+                <div style={{ display: "flex", gap: "1.5px", fontSize: "3.8px", fontWeight: 900, color: "#0c2d3e", lineHeight: 1, marginBottom: "1px" }}>
+                  <span style={{ flex: 1, textAlign: "center" }}>WIN</span>
+                  <span style={{ flex: 1, textAlign: "center" }}>PP</span>
+                  <span style={{ flex: 1, textAlign: "center" }}>KP</span>
+                </div>
+                <div style={{ display: "flex", gap: "1.5px", flex: 1 }}>
+                  {[top.chickenDinners, top.placementPoints, top.totalKills].map((val, vi) => (
+                    <span
+                      key={vi}
+                      style={{
+                        flex: 1,
+                        borderRadius: "2.5px",
+                        background: "rgba(255,255,255,0.94)",
+                        border: "1px solid rgba(186,230,253,0.9)",
+                        color: "#0e3044",
+                        fontSize: isWide ? "5.8px" : "6.4px",
+                        fontWeight: 900,
+                        fontFamily: "monospace",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        lineHeight: 1,
+                      }}
+                    >
+                      {String(val).padStart(2, "0")}
+                    </span>
+                  ))}
+                </div>
+                <div
+                  style={{
+                    marginTop: "1.5px",
+                    flex: 1,
+                    borderRadius: "2.5px",
+                    background: "linear-gradient(180deg, #eef7fe 0%, #c8e5f9 100%)",
+                    border: "1px solid rgba(148,195,224,0.9)",
+                    color: "#0b2838",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "3px",
+                    lineHeight: 1,
+                  }}
+                >
+                  <span style={{ fontSize: "4px", fontWeight: 800, opacity: 0.72 }}>TP</span>
+                  <span style={{ fontSize: isWide ? "6.6px" : "7.4px", fontWeight: 900, fontFamily: "monospace" }}>
+                    {String(top.totalPoints).padStart(2, "0")}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Rows 02..N */}
+            {cols.length > 0 && (
+              <div style={{ flex: 1, minHeight: 0, display: "flex", gap: "4px" }}>
+                {cols.map((col, ci) => (
+                  <div key={ci} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        padding: "1.5px 3px",
+                        marginBottom: "2px",
+                        borderRadius: "2.5px",
+                        background: t.headerBg,
+                        border: `1px solid ${t.headerBorder}`,
+                        flexShrink: 0,
+                        fontSize: "4.5px",
+                        fontWeight: 900,
+                        letterSpacing: "0.04em",
+                        color: t.headerText,
+                        textTransform: "uppercase",
+                      }}
+                    >
+                      <span style={{ width: rankW, textAlign: "center" }}>#</span>
+                      {showLogos && <span style={{ width: `${logoBox + 3}px` }} />}
+                      <span style={{ flex: 1, textAlign: "center" }}>TEAMNAME</span>
+                      <span style={{ width: statW, textAlign: "center" }}>WIN</span>
+                      <span style={{ width: statW, textAlign: "center" }}>PP</span>
+                      <span style={{ width: statW, textAlign: "center" }}>KP</span>
+                      <span style={{ width: totalW, textAlign: "center" }}>TP</span>
+                    </div>
+
+                    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: rowGap }}>
+                      {col.map((row, idx) => {
+                        const rank = 2 + ci * perColCount + idx;
+                        return (
+                          <div
+                            key={row.teamId}
+                            style={{
+                              flex: 1,
+                              minHeight: 0,
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "2px",
+                              padding: "1px 2px",
+                              borderRadius: "3px",
+                              background: "rgba(224,240,252,0.74)",
+                              border: "1px solid rgba(255,255,255,0.7)",
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: rankW,
+                                height: "100%",
+                                borderRadius: "2px",
+                                background: "#ffffff",
+                                color: "#0c2d3e",
+                                fontSize: rowFs,
+                                fontWeight: 900,
+                                fontFamily: "monospace",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {String(rank).padStart(2, "0")}
+                            </span>
+
+                            {showLogos && (
+                              <span
+                                style={{
+                                  width: `${logoBox}px`,
+                                  height: `${logoBox}px`,
+                                  borderRadius: "2px",
+                                  background: "#ffffff",
+                                  border: "1px solid rgba(186,230,253,0.8)",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  overflow: "hidden",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <TeamLogoImg logo={logoMap.get(row.teamId)} fontSize={rowFs} sizePx={Math.max(7, logoBox - 2)} />
+                              </span>
+                            )}
+
+                            <span
+                              style={{
+                                flex: 1,
+                                minWidth: 0,
+                                height: "100%",
+                                padding: "0 5px",
+                                borderRadius: "2.5px",
+                                background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                                border: `1px solid ${t.rowBorder}`,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              <span style={{ fontSize: rowFs, fontWeight: 700, color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {getDisplayTeamName(row.teamId, row.teamName)}
+                              </span>
+                            </span>
+
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                height: "100%",
+                                borderRadius: "2px",
+                                background: "rgba(255,255,255,0.92)",
+                                flexShrink: 0,
+                              }}
+                            >
+                              <span style={{ width: statW, textAlign: "center", fontSize: rowFs, fontWeight: 700, fontFamily: "monospace", color: row.chickenDinners > 0 ? "#0369a1" : "#0e3044" }}>
+                                {String(row.chickenDinners).padStart(2, "0")}
+                              </span>
+                              <span style={{ width: statW, textAlign: "center", fontSize: rowFs, fontWeight: 700, fontFamily: "monospace", color: "#0e3044" }}>
+                                {String(row.placementPoints).padStart(2, "0")}
+                              </span>
+                              <span style={{ width: statW, textAlign: "center", fontSize: rowFs, fontWeight: 700, fontFamily: "monospace", color: "#0e3044" }}>
+                                {String(row.totalKills).padStart(2, "0")}
+                              </span>
+                            </span>
+
+                            <span
+                              style={{
+                                width: totalW,
+                                height: "100%",
+                                borderRadius: "2px",
+                                background: "linear-gradient(180deg, #ffffff 0%, #d4ebfc 100%)",
+                                border: "1px solid rgba(148,195,224,0.68)",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: rowFs,
+                                fontWeight: 900,
+                                fontFamily: "monospace",
+                                color: "#0b2838",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {String(row.totalPoints).padStart(2, "0")}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      {col.length < perColCount && <div style={{ flex: perColCount - col.length, minHeight: 0 }} />}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      const items =
+        activeTab === "warhead"
+          ? warheadData.slice(0, 20).map((r) => ({
+              id: r.teamId,
+              label: getDisplayTeamName(r.teamId, r.teamName),
+              kills: r.totalKills,
+              logo: logoMap.get(r.teamId),
+            }))
+          : topFraggers.slice(0, 20).map((p, i) => ({
+              id: `${p.name}-${i}`,
+              label: p.name,
+              kills: p.kills,
+              logo: undefined as string | undefined,
+            }));
+
+      if (items.length === 0) {
+        return (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+            <span style={{ fontSize: "26px" }}>{activeTab === "warhead" ? "💀" : "🔫"}</span>
+            <p style={{ color: "#0e3044", fontWeight: 700, fontSize: "11px" }}>No data yet</p>
+          </div>
+        );
+      }
+
+      const top = items[0];
+      const rest = items.slice(1);
+      const twoCol = isWide && rest.length > 8;
+      const perColCount = twoCol ? Math.ceil(rest.length / 2) : rest.length;
+      const cols = twoCol
+        ? [rest.slice(0, perColCount), rest.slice(perColCount)].filter((c) => c.length > 0)
+        : rest.length > 0 ? [rest] : [];
+      const showItemLogo = activeTab === "warhead" && showLogos;
+      const rowFs = twoCol ? "6px" : rest.length > 13 ? "6.2px" : "6.8px";
+      const logoBox = twoCol ? 10 : 12;
+
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+          <div style={{ flexShrink: 0, display: "flex", alignItems: "stretch", gap: "3.5px", marginBottom: rest.length > 0 ? "4px" : "0px", height: isWide ? "24px" : "29px" }}>
+            <div
+              style={{
+                width: isWide ? "24px" : "29px",
+                borderRadius: "4.5px",
+                background: "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(218,238,252,0.9) 100%)",
+                border: "1px solid rgba(255,255,255,0.98)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+                overflow: "hidden",
+                padding: "2px",
+              }}
+            >
+              {showItemLogo ? (
+                <TeamLogoImg logo={top.logo} fontSize="13px" sizePx={isWide ? 19 : 22} />
+              ) : (
+                <span style={{ fontFamily: condFont, fontSize: isWide ? "13px" : "16px", fontWeight: 900, color: "#0c2d3e", lineHeight: 1 }}>
+                  01
+                </span>
+              )}
+            </div>
+            <div
+              style={{
+                flex: 1,
+                minWidth: 0,
+                borderRadius: "4.5px",
+                background: "linear-gradient(180deg, #0b2d3e 0%, #15455d 55%, #0c3143 100%)",
+                border: "1px solid rgba(186,230,253,0.48)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "0 8px",
+              }}
+            >
+              <span style={{ color: "#ffffff", fontSize: isWide ? "8px" : "9.5px", fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {top.label}
+              </span>
+            </div>
+            <div
+              style={{
+                width: "34px",
+                borderRadius: "4.5px",
+                background: "linear-gradient(180deg, #ffffff 0%, #cae4f8 100%)",
+                border: "1px solid rgba(148,195,224,0.9)",
+                color: "#0b2838",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <span style={{ fontSize: "4px", fontWeight: 800, opacity: 0.72, lineHeight: 1 }}>KILLS</span>
+              <span style={{ fontFamily: condFont, fontSize: isWide ? "12px" : "14px", fontWeight: 900, lineHeight: 0.95 }}>
+                {String(top.kills).padStart(2, "0")}
+              </span>
+            </div>
+          </div>
+
+          {cols.length > 0 && (
+            <div style={{ flex: 1, minHeight: 0, display: "flex", gap: "4px" }}>
+              {cols.map((col, ci) => (
+                <div key={ci} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      padding: "1.5px 3px",
+                      marginBottom: "2px",
+                      borderRadius: "2.5px",
+                      background: t.headerBg,
+                      border: `1px solid ${t.headerBorder}`,
+                      flexShrink: 0,
+                      fontSize: "4.5px",
+                      fontWeight: 900,
+                      color: t.headerText,
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    <span style={{ width: "15px", textAlign: "center" }}>#</span>
+                    {showItemLogo && <span style={{ width: `${logoBox + 3}px` }} />}
+                    <span style={{ flex: 1, textAlign: "center" }}>{activeTab === "warhead" ? "TEAMNAME" : "PLAYER"}</span>
+                    <span style={{ width: "24px", textAlign: "center" }}>KILLS</span>
+                  </div>
+                  <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: "2px" }}>
+                    {col.map((item, idx) => {
+                      const rank = 2 + ci * perColCount + idx;
+                      return (
+                        <div
+                          key={item.id}
+                          style={{
+                            flex: 1,
+                            minHeight: 0,
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "2px",
+                            padding: "1px 2px",
+                            borderRadius: "3px",
+                            background: "rgba(224,240,252,0.74)",
+                            border: "1px solid rgba(255,255,255,0.7)",
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: "15px",
+                              height: "100%",
+                              borderRadius: "2px",
+                              background: "#ffffff",
+                              color: "#0c2d3e",
+                              fontSize: rowFs,
+                              fontWeight: 900,
+                              fontFamily: "monospace",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {String(rank).padStart(2, "0")}
+                          </span>
+                          {showItemLogo && (
+                            <span
+                              style={{
+                                width: `${logoBox}px`,
+                                height: `${logoBox}px`,
+                                borderRadius: "2px",
+                                background: "#ffffff",
+                                border: "1px solid rgba(186,230,253,0.8)",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                overflow: "hidden",
+                                flexShrink: 0,
+                              }}
+                            >
+                              <TeamLogoImg logo={item.logo} fontSize={rowFs} sizePx={Math.max(7, logoBox - 2)} />
+                            </span>
+                          )}
+                          <span
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              height: "100%",
+                              padding: "0 5px",
+                              borderRadius: "2.5px",
+                              background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                              border: `1px solid ${t.rowBorder}`,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <span style={{ fontSize: rowFs, fontWeight: 700, color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {item.label}
+                            </span>
+                          </span>
+                          <span
+                            style={{
+                              width: "24px",
+                              height: "100%",
+                              borderRadius: "2px",
+                              background: "linear-gradient(180deg, #ffffff 0%, #d4ebfc 100%)",
+                              border: "1px solid rgba(148,195,224,0.68)",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontSize: rowFs,
+                              fontWeight: 900,
+                              fontFamily: "monospace",
+                              color: "#0b2838",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {String(item.kills).padStart(2, "0")}
+                          </span>
+                        </div>
+                      );
+                    })}
+                    {col.length < perColCount && <div style={{ flex: perColCount - col.length, minHeight: 0 }} />}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    return (
+      <div
+        className="relative overflow-hidden"
+        style={{
+          width: "100%",
+          aspectRatio: cardAspect,
+          background: t.bg,
+          borderLeft: "6px solid #e6f1fb",
+          borderRight: "6px solid #e6f1fb",
+        }}
+      >
+        <CardBgImage src={t.bgImage} />
+        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
+        <div className="relative z-10 h-full flex flex-col" style={{ padding: isWide ? "6px 10px" : "8px 9px 6px" }}>
+          {renderGlacierHeader()}
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            {renderGlacierBody()}
+          </div>
+          {renderGlacierFooter()}
+        </div>
+      </div>
+    );
+  };
+
   const renderPosterCard = (t: Theme) => {
     if (t.posterVariant === "oni") return renderOniPosterCard(t);
     if (t.posterVariant === "volt") return renderVoltPosterCard(t);
+    if (t.posterVariant === "glacier") return renderGlacierPosterCard(t);
     const isWide = format === "landscape";
     const activeRestCount =
       activeTab === "table"

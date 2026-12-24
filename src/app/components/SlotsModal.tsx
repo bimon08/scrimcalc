@@ -1108,9 +1108,432 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
     );
   };
 
+  const renderGlacierPosterCard = (t: Theme) => {
+    const isWide = format === "landscape";
+    const condFont = "'Barlow Condensed', 'Inter', sans-serif";
+    const modeTitle = showRoster ? "TEAM ROSTER" : "OFFICIAL SLOT LIST";
+    const groupText =
+      tournament.splitEnabled && groupFilter !== "all"
+        ? groupFilter === "final"
+          ? "FINAL"
+          : `GROUP ${groupFilter}`
+        : "";
+    const headerTitle = tournament.name || "Event Name";
+    const titleSize = isWide
+      ? headerTitle.length > 20 ? "15px" : "18px"
+      : headerTitle.length > 22 ? "15px" : headerTitle.length > 14 ? "18px" : "21px";
+
+    const useTwoCols = !showRoster && slotAssignments.length > 12;
+    const perColEst = showRoster
+      ? slotAssignments.length
+      : useTwoCols
+        ? Math.ceil(slotAssignments.length / (isWide && slotAssignments.length > 20 ? 3 : 2))
+        : slotAssignments.length;
+    const cardAspect = (() => {
+      if (isWide) return "16/9";
+      if (format === "square") return "1/1";
+      if (perColEst <= 13) return "4/5";
+      const heightRatio = Math.min(2.2, 1.25 + (perColEst - 13) * 0.065);
+      return `4/${(4 * heightRatio).toFixed(2)}`;
+    })();
+
+    const renderGlacierHeader = () => (
+      <div style={{ flexShrink: 0, marginBottom: isWide ? "3px" : "5px" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", minHeight: "11px", marginBottom: "1px" }}>
+          <span style={{ fontSize: "5.4px", fontWeight: 700, color: "#102e42", minWidth: "48px" }}>
+            {posterMeta.weekDay.trim()}
+          </span>
+          <div style={{ textAlign: "center", flex: 1, padding: "0 4px" }}>
+            {posterMeta.organiser.trim() && (
+              <>
+                <div style={{ fontSize: "7.2px", fontWeight: 700, color: "#0e3044", lineHeight: 1.05 }}>
+                  {posterMeta.organiser.trim()}
+                </div>
+                <div style={{ fontSize: "3.8px", fontWeight: 700, letterSpacing: "0.28em", color: "#1e455e", marginTop: "1px" }}>
+                  PRESENTS
+                </div>
+              </>
+            )}
+          </div>
+          <div style={{ minWidth: "48px", display: "flex", justifyContent: "flex-end" }}>
+            {groupText && (
+              <span style={{ fontSize: "5.2px", fontWeight: 800, color: "#ffffff", background: "#0c2d3e", borderRadius: "2.5px", padding: "1px 4px", letterSpacing: "0.06em" }}>
+                {groupText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div style={{ textAlign: "center" }}>
+          <div
+            style={{
+              fontFamily: condFont,
+              fontSize: titleSize,
+              fontWeight: 900,
+              color: t.titleColor,
+              textShadow: t.titleShadow,
+              letterSpacing: "0.02em",
+              lineHeight: 0.92,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {headerTitle}
+          </div>
+          <div
+            style={{
+              fontSize: isWide ? "6px" : "7.2px",
+              fontWeight: 800,
+              letterSpacing: "0.22em",
+              color: "#163b52",
+              textTransform: "uppercase",
+              lineHeight: 1.15,
+              marginTop: "2px",
+            }}
+          >
+            {modeTitle}
+          </div>
+        </div>
+      </div>
+    );
+
+    const renderGlacierFooter = () => (
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: isWide ? "3px" : "5px", minHeight: "14px" }}>
+        {posterMeta.gameLabel.trim() ? (
+          <span
+            style={{
+              fontFamily: condFont,
+              fontSize: "6.8px",
+              fontWeight: 900,
+              letterSpacing: "0.05em",
+              color: "#ffffff",
+              textTransform: "uppercase",
+              lineHeight: 1,
+            }}
+          >
+            {posterMeta.gameLabel.trim()}
+          </span>
+        ) : <span />}
+        <div
+          style={{
+            flex: 1,
+            maxWidth: "56%",
+            height: "13px",
+            borderRadius: "4px",
+            background: "rgba(9,28,40,0.52)",
+            border: "1px solid rgba(186,230,253,0.3)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "0 7px",
+          }}
+        >
+          <span style={{ fontSize: "5px", fontWeight: 700, color: "rgba(224,242,254,0.78)" }}>
+            {showRoster ? `${totalPlayers} Players` : ""}
+          </span>
+          <span style={{ fontSize: "5.5px", fontWeight: 700, letterSpacing: "0.08em", color: t.footerText }}>
+            {APP_NAME}
+          </span>
+        </div>
+      </div>
+    );
+
+    const renderGlacierBody = () => {
+      if (slotAssignments.length === 0) {
+        return (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+            <span style={{ fontSize: "26px" }}>🎯</span>
+            <p style={{ color: "#0e3044", fontWeight: 700, fontSize: "11px" }}>No teams registered</p>
+          </div>
+        );
+      }
+
+      if (showRoster) {
+        const playerSlots = Math.max(1, maxPlayers);
+        const total = slotAssignments.length;
+        const rFs = total > 16 ? "4.8px" : total > 12 ? "5.4px" : "6.2px";
+        const slotW = total > 14 ? "12px" : "14px";
+        const teamW = isWide ? "66px" : "54px";
+
+        return (
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                padding: "1.5px 4px",
+                marginBottom: "2px",
+                borderRadius: "2.5px",
+                background: t.headerBg,
+                border: `1px solid ${t.headerBorder}`,
+                flexShrink: 0,
+                fontSize: "4.5px",
+                fontWeight: 900,
+                color: t.headerText,
+                textTransform: "uppercase",
+              }}
+            >
+              <span style={{ width: slotW, textAlign: "center" }}>SLOT</span>
+              <span style={{ width: teamW, paddingLeft: "3px" }}>TEAM</span>
+              {Array.from({ length: playerSlots }, (_, i) => (
+                <span key={i} style={{ flex: 1, textAlign: "center" }}>P{i + 1}</span>
+              ))}
+            </div>
+            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: "1.5px" }}>
+              {slotAssignments.map((row, idx) => {
+                const players = (row.players ?? []).slice(0, playerSlots);
+                const padded = [...players, ...Array(playerSlots - players.length).fill("")];
+                return (
+                  <div
+                    key={row.id}
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "2px",
+                      padding: "1px 2px",
+                      borderRadius: "3px",
+                      background: "rgba(224,240,252,0.74)",
+                      border: "1px solid rgba(255,255,255,0.7)",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: slotW,
+                        height: "100%",
+                        borderRadius: "2px",
+                        background: "#ffffff",
+                        color: "#0c2d3e",
+                        fontSize: rFs,
+                        fontWeight: 900,
+                        fontFamily: "monospace",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {String(row.slot).padStart(2, "0")}
+                    </span>
+                    <span
+                      style={{
+                        width: teamW,
+                        height: "100%",
+                        padding: "0 4px",
+                        borderRadius: "2.5px",
+                        background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                        border: `1px solid ${t.rowBorder}`,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "2.5px",
+                        minWidth: 0,
+                      }}
+                    >
+                      {showLogos && (
+                        <span style={{ width: "8px", height: "8px", borderRadius: "1.5px", background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
+                          <TeamLogoImg logo={row.logo} fontSize={rFs} sizePx={6.5} />
+                        </span>
+                      )}
+                      <span style={{ fontSize: rFs, fontWeight: 700, color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {getSlotTeamLabel(row)}
+                      </span>
+                    </span>
+                    {padded.map((p, pi) => (
+                      <span
+                        key={pi}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          height: "100%",
+                          borderRadius: "2px",
+                          background: "rgba(255,255,255,0.92)",
+                          color: p ? "#0e3044" : "rgba(14,48,68,0.3)",
+                          fontSize: rFs,
+                          fontWeight: 700,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          padding: "0 2px",
+                        }}
+                      >
+                        {p || "—"}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+
+      const numCols = isWide && slotAssignments.length > 18 ? 3 : slotAssignments.length > 12 ? 2 : 1;
+      const perCol = Math.ceil(slotAssignments.length / numCols);
+      const cols: typeof slotAssignments[] = [];
+      for (let c = 0; c < numCols; c++) {
+        const s = slotAssignments.slice(c * perCol, (c + 1) * perCol);
+        if (s.length > 0) cols.push(s);
+      }
+      const fs = numCols === 3 ? "5.2px" : numCols === 2 ? (perCol > 11 ? "5.8px" : "6.4px") : "7px";
+      const slotW = numCols === 3 ? "13px" : "16px";
+      const logoBox = numCols === 3 ? 9 : 11;
+
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", gap: "4px" }}>
+          {cols.map((col, ci) => (
+            <div key={ci} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  padding: "1.5px 3px",
+                  marginBottom: "2px",
+                  borderRadius: "2.5px",
+                  background: t.headerBg,
+                  border: `1px solid ${t.headerBorder}`,
+                  flexShrink: 0,
+                  fontSize: "4.5px",
+                  fontWeight: 900,
+                  letterSpacing: "0.04em",
+                  color: t.headerText,
+                  textTransform: "uppercase",
+                }}
+              >
+                <span style={{ width: slotW, textAlign: "center" }}>SLOT</span>
+                {showLogos && <span style={{ width: `${logoBox + 3}px` }} />}
+                <span style={{ flex: 1, textAlign: "center" }}>TEAMNAME</span>
+              </div>
+              <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: perCol > 10 ? "1.5px" : "2px" }}>
+                {col.map((row, idx) => (
+                  <div
+                    key={row.id}
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "2px",
+                      padding: "1px 2px",
+                      borderRadius: "3px",
+                      background: "rgba(224,240,252,0.74)",
+                      border: "1px solid rgba(255,255,255,0.7)",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: slotW,
+                        height: "100%",
+                        borderRadius: "2px",
+                        background: "#ffffff",
+                        color: "#0c2d3e",
+                        fontSize: fs,
+                        fontWeight: 900,
+                        fontFamily: "monospace",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {String(row.slot).padStart(2, "0")}
+                    </span>
+
+                    {showLogos && (
+                      <span
+                        style={{
+                          width: `${logoBox}px`,
+                          height: `${logoBox}px`,
+                          borderRadius: "2px",
+                          background: "#ffffff",
+                          border: "1px solid rgba(186,230,253,0.8)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          overflow: "hidden",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <TeamLogoImg logo={row.logo} fontSize={fs} sizePx={Math.max(7, logoBox - 2)} />
+                      </span>
+                    )}
+
+                    <span
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        height: "100%",
+                        padding: "0 5px",
+                        borderRadius: "2.5px",
+                        background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                        border: `1px solid ${t.rowBorder}`,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <span style={{ fontSize: fs, fontWeight: 700, color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {getSlotTeamLabel(row)}
+                      </span>
+                    </span>
+
+                    {tournament.splitEnabled && groupFilter === "all" && row.group && (
+                      <span
+                        style={{
+                          fontSize: "4.6px",
+                          fontWeight: 800,
+                          color: "#0c2d3e",
+                          background: "#ffffff",
+                          borderRadius: "2px",
+                          padding: "1px 3px",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {row.group === "final" ? "F" : row.group}
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {col.length < perCol && <div style={{ flex: perCol - col.length, minHeight: 0 }} />}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    };
+
+    return (
+      <div
+        className="relative overflow-hidden"
+        style={{
+          width: "100%",
+          aspectRatio: cardAspect,
+          background: t.bg,
+          borderLeft: "6px solid #e6f1fb",
+          borderRight: "6px solid #e6f1fb",
+        }}
+      >
+        <CardBgImage src={t.bgImage} />
+        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
+        <div className="relative z-10 h-full flex flex-col" style={{ padding: isWide ? "6px 10px" : "8px 9px 6px" }}>
+          {renderGlacierHeader()}
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            {renderGlacierBody()}
+          </div>
+          {renderGlacierFooter()}
+        </div>
+      </div>
+    );
+  };
+
   const renderPosterCard = (t: Theme) => {
     if (t.posterVariant === "oni") return renderOniPosterCard(t);
     if (t.posterVariant === "volt") return renderVoltPosterCard(t);
+    if (t.posterVariant === "glacier") return renderGlacierPosterCard(t);
     const isWide = format === "landscape";
     const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
     const condFont = "'Barlow Condensed', 'Inter', sans-serif";
