@@ -1,21 +1,15 @@
 "use client";
-import { useState, useRef, useCallback } from "react";
-import { X, Check, Image as ImageIcon } from "lucide-react";
-import { toast } from "sonner";
+import { useState, useEffect } from "react";
 import { Tournament, StandingRow } from "@/lib/types";
 import { resolveTeamDisplayLabel } from "@/lib/registrationValidation";
-import { exportCardAsImage } from "@/lib/exportCapture";
 import standingsThemes from "@/lib/standingsThemes";
 import GroupFilterDropdown from "./GroupFilterDropdown";
-import ExportPopover from "./ExportPopover";
-import ThemeCarousel from "./ThemeCarousel";
-import TemplateEditor from "./TemplateEditor";
+import PosterModalShell, { PosterFormat, usePosterMetaPreference } from "./PosterModalShell";
 import { TeamLogoImg, useShowTeamLogosPreference, useTeamNameModePreference } from "./TeamLogoImg";
 import { CardBgImage } from "./CardBgImage";
 
 const APP_NAME = "ScrimCalc";
 type Theme = typeof standingsThemes[0];
-type Format = "square" | "landscape";
 
 interface Props {
   tournament: Tournament;
@@ -27,14 +21,15 @@ interface Props {
 }
 
 export default function StandingsModal({ tournament, standings, standingsTab, groupFilter, setGroupFilter, onClose }: Props) {
-  const cardRef = useRef<HTMLDivElement>(null);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [editingIdx, setEditingIdx] = useState<number | null>(null);
-  const [format, setFormat] = useState<Format>("landscape");
+  const [activeTab, setActiveTab] = useState<"table" | "warhead" | "fraggers">(standingsTab);
+  const [format, setFormat] = useState<PosterFormat>("poster");
   const [showLogos, toggleShowLogos] = useShowTeamLogosPreference();
   const [nameMode, setNameMode] = useTeamNameModePreference();
+  const [posterMeta, setPosterMeta] = usePosterMetaPreference();
 
-  const handleActiveIndexChange = (i: number) => { setActiveIdx(i); };
+  useEffect(() => {
+    setActiveTab(standingsTab);
+  }, [standingsTab]);
 
   // Group-aware filtering & fallback to registered teams if no matches/pasted data yet
   const activeTeams = tournament.teams.filter(
@@ -100,25 +95,9 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       : activeTeams.map(t => ({ name: t.name, kills: 0 })).slice(0, 20);
   }
 
-  // Image capture
-  const capture = useCallback(async (download: boolean) => {
-    const el = cardRef.current;
-    if (!el) {
-      toast.error("Card not ready");
-      return;
-    }
-
-    await exportCardAsImage({
-      element: el,
-      fileName: `${tournament.name || "standings"}-${standingsTab}.png`,
-      shareTitle: tournament.name || "Standings",
-      download,
-    });
-  }, [tournament.name, standingsTab]);
-
   // Helpers
   const groupSuffix = tournament.splitEnabled && groupFilter !== "all" ? ` · ${groupFilter === "final" ? "Final" : `Group ${groupFilter}`}` : "";
-  const badgeLabel = (standingsTab === "table" ? "🏆 Overall Rankings" : standingsTab === "warhead" ? "💀 Team Kills" : "🔫 Top Fraggers") + groupSuffix;
+  const badgeLabel = (activeTab === "table" ? "🏆 Overall Rankings" : activeTab === "warhead" ? "💀 Team Kills" : "🔫 Top Fraggers") + groupSuffix;
 
   const renderTitle = (t: Theme) => {
     const titleProps = { name: tournament.name, badge: badgeLabel, count: filteredStandings.length };
@@ -468,46 +447,526 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
     return <div className="mt-2 flex items-center justify-center gap-2 text-[9px]"><div className="h-px w-6" style={{ background: `linear-gradient(to right,transparent,${t.footerAccent})` }} /><span className="font-medium" style={{ color: t.footerText }}>{APP_NAME}</span><div className="h-px w-6" style={{ background: `linear-gradient(to left,transparent,${t.footerAccent})` }} /></div>;
   };
 
-  const renderCard = (t: Theme, cardIdx: number) => {
+  const renderPosterCard = (t: Theme) => {
+    const isWide = format === "landscape";
+    const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
+    const condFont = "'Barlow Condensed', 'Inter', sans-serif";
+    const modeTitle =
+      activeTab === "table"
+        ? "OVERALL STANDINGS"
+        : activeTab === "warhead"
+          ? "TEAM KILLS"
+          : "TOP FRAGGERS";
+    const groupText =
+      tournament.splitEnabled && groupFilter !== "all"
+        ? groupFilter === "final"
+          ? "FINAL"
+          : `GROUP ${groupFilter}`
+        : "";
+    const headerTitle = (tournament.name || "SCRIMS").toUpperCase();
+    const titleSize = isWide
+      ? headerTitle.length > 20 ? "15px" : "18px"
+      : headerTitle.length > 22 ? "16px" : headerTitle.length > 14 ? "19px" : "22px";
+
+    const renderPosterHeader = () => (
+      <div style={{ flexShrink: 0, marginBottom: isWide ? "4px" : "6px" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", minHeight: "12px", marginBottom: isWide ? "1px" : "3px" }}>
+          <span style={{ fontSize: "6px", fontWeight: 600, color: "rgba(255,255,255,0.88)", minWidth: "48px" }}>
+            {posterMeta.weekDay.trim()}
+          </span>
+          <div style={{ textAlign: "center", flex: 1, padding: "0 4px" }}>
+            {posterMeta.organiser.trim() && (
+              <>
+                <div style={{ fontSize: "7.5px", fontWeight: 700, color: "#ffffff", lineHeight: 1.05 }}>
+                  {posterMeta.organiser.trim()}
+                </div>
+                <div style={{ fontSize: "4.5px", fontWeight: 700, letterSpacing: "0.28em", color: "rgba(224,242,254,0.75)", marginTop: "1px" }}>
+                  PRESENTS
+                </div>
+              </>
+            )}
+          </div>
+          <div style={{ minWidth: "48px", display: "flex", justifyContent: "flex-end" }}>
+            {groupText && (
+              <span style={{ fontSize: "5.5px", fontWeight: 800, color: t.badgeText, background: t.badgeBg, borderRadius: "3px", padding: "1px 4px", letterSpacing: "0.06em" }}>
+                {groupText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: isWide ? "7px" : "8.5px", fontWeight: 800, letterSpacing: "0.16em", color: "rgba(224,242,254,0.92)", textTransform: "uppercase", lineHeight: 1.1 }}>
+            {modeTitle}
+          </div>
+          <div
+            style={{
+              fontFamily: condFont,
+              fontSize: titleSize,
+              fontWeight: 900,
+              color: t.titleColor,
+              textShadow: t.titleShadow,
+              letterSpacing: "0.02em",
+              lineHeight: 0.94,
+              marginTop: "1px",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {headerTitle}
+          </div>
+        </div>
+      </div>
+    );
+
+    const renderPosterFooter = () => (
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: isWide ? "3px" : "5px", minHeight: "10px" }}>
+        {posterMeta.gameLabel.trim() ? (
+          <span
+            style={{
+              fontFamily: condFont,
+              fontSize: "7px",
+              fontWeight: 900,
+              letterSpacing: "0.05em",
+              color: "#ffffff",
+              textTransform: "uppercase",
+              opacity: 0.92,
+              lineHeight: 1,
+            }}
+          >
+            {posterMeta.gameLabel.trim()}
+          </span>
+        ) : <span />}
+        <span style={{ fontSize: "6px", fontWeight: 700, letterSpacing: "0.08em", color: t.footerText }}>
+          {APP_NAME}
+        </span>
+      </div>
+    );
+
+    const renderBody = () => {
+      if (activeTab === "table") {
+        if (filteredStandings.length === 0) {
+          return (
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+              <span style={{ fontSize: "26px" }}>📊</span>
+              <p style={{ color: t.cellText, fontWeight: 700, fontSize: "11px" }}>No standings yet</p>
+            </div>
+          );
+        }
+
+        const top = filteredStandings[0];
+        const rest = filteredStandings.slice(1);
+        const twoCol = isWide || rest.length > 19;
+        const perColCount = twoCol ? Math.ceil(rest.length / 2) : rest.length;
+        const cols = twoCol
+          ? [rest.slice(0, perColCount), rest.slice(perColCount)].filter((c) => c.length > 0)
+          : rest.length > 0 ? [rest] : [];
+
+        const rowFs = perColCount > 15 ? "6px" : perColCount > 11 ? "6.8px" : "7.4px";
+        const rowGap = perColCount > 15 ? "1.5px" : perColCount > 11 ? "2px" : "2.5px";
+        const logoBox = perColCount > 15 ? 11 : perColCount > 11 ? 12 : 13;
+        const statW = twoCol ? "12px" : "16px";
+        const totalW = twoCol ? "17px" : "22px";
+        const rankW = twoCol ? "15px" : "19px";
+        const colHeadFs = twoCol ? "4.5px" : "5.2px";
+
+        return (
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            {/* Hero #1 row */}
+            <div style={{ flexShrink: 0, display: "flex", alignItems: "stretch", gap: "4px", marginBottom: rest.length > 0 ? "4px" : "0px", height: isWide ? "26px" : "32px" }}>
+              <div
+                style={{
+                  width: isWide ? "26px" : "31px",
+                  background: t.badgeBg,
+                  color: t.badgeText,
+                  borderRadius: "5px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontFamily: condFont,
+                  fontSize: isWide ? "15px" : "18px",
+                  fontWeight: 900,
+                  lineHeight: 1,
+                  flexShrink: 0,
+                }}
+              >
+                01
+              </div>
+
+              {showLogos && (
+                <div
+                  style={{
+                    width: isWide ? "26px" : "31px",
+                    background: "#ffffff",
+                    borderRadius: "5px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    overflow: "hidden",
+                    padding: "2px",
+                  }}
+                >
+                  <TeamLogoImg logo={logoMap.get(top.teamId)} fontSize="14px" sizePx={isWide ? 20 : 23} />
+                </div>
+              )}
+
+              <div
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  background: t.tableBg,
+                  border: `1px solid ${t.tableBorder}`,
+                  borderRadius: "5px",
+                  display: "flex",
+                  alignItems: "stretch",
+                  overflow: "hidden",
+                }}
+              >
+                <div style={{ flex: 1, minWidth: 0, padding: isWide ? "2px 6px" : "3px 6px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "3px", minWidth: 0 }}>
+                    <span style={{ color: t.accentColor, fontSize: "7.5px", lineHeight: 1, flexShrink: 0 }}>★</span>
+                    <span style={{ color: "#ffffff", fontSize: isWide ? "8px" : "9.5px", fontWeight: 800, letterSpacing: "0.02em", textTransform: "uppercase", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {getDisplayTeamName(top.teamId, top.teamName)}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "2px", fontSize: isWide ? "5px" : "5.8px", fontFamily: "monospace" }}>
+                    <span style={{ color: "rgba(224,242,254,0.6)" }}>MP <strong style={{ color: "#ffffff" }}>{String(top.matchCount).padStart(2, "0")}</strong></span>
+                    <span style={{ color: "rgba(224,242,254,0.6)" }}>WIN <strong style={{ color: "#ffffff" }}>{String(top.chickenDinners).padStart(2, "0")}</strong></span>
+                    <span style={{ color: "rgba(224,242,254,0.6)" }}>PP <strong style={{ color: "#ffffff" }}>{String(top.placementPoints).padStart(2, "0")}</strong></span>
+                    <span style={{ color: "rgba(224,242,254,0.6)" }}>KP <strong style={{ color: "#ffffff" }}>{String(top.totalKills).padStart(2, "0")}</strong></span>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    width: isWide ? "28px" : "32px",
+                    background: t.badgeBg,
+                    color: t.badgeText,
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <span style={{ fontSize: "4.5px", fontWeight: 800, letterSpacing: "0.06em", opacity: 0.72, lineHeight: 1 }}>TOTAL</span>
+                  <span style={{ fontFamily: condFont, fontSize: isWide ? "13px" : "15px", fontWeight: 900, lineHeight: 0.95 }}>
+                    {String(top.totalPoints).padStart(2, "0")}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Rows 02..N */}
+            {cols.length > 0 && (
+              <div style={{ flex: 1, minHeight: 0, display: "flex", gap: "5px" }}>
+                {cols.map((col, ci) => (
+                  <div key={ci} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", padding: "0 4px 2px", flexShrink: 0, fontSize: colHeadFs, fontWeight: 700, letterSpacing: "0.06em", color: t.headerText, textTransform: "uppercase" }}>
+                      <span style={{ width: rankW, textAlign: "center" }}>RANK</span>
+                      {showLogos && <span style={{ width: `${logoBox + 4}px`, textAlign: "center" }}>LOGO</span>}
+                      <span style={{ flex: 1, paddingLeft: "4px" }}>TEAM</span>
+                      <span style={{ width: statW, textAlign: "center" }}>MP</span>
+                      <span style={{ width: statW, textAlign: "center" }}>WIN</span>
+                      <span style={{ width: statW, textAlign: "center" }}>PP</span>
+                      <span style={{ width: statW, textAlign: "center" }}>KP</span>
+                      <span style={{ width: totalW, textAlign: "center", color: "#ffffff" }}>TOTAL</span>
+                    </div>
+
+                    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: rowGap }}>
+                      {col.map((row, idx) => {
+                        const rank = 2 + ci * perColCount + idx;
+                        return (
+                          <div
+                            key={row.teamId}
+                            style={{
+                              flex: 1,
+                              minHeight: 0,
+                              display: "flex",
+                              alignItems: "center",
+                              padding: "0 4px",
+                              borderRadius: "4px",
+                              background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                              border: `1px solid ${t.rowBorder}`,
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: rankW,
+                                textAlign: "center",
+                                fontSize: rowFs,
+                                fontWeight: 800,
+                                fontFamily: "monospace",
+                                color: t.rankDefaultText,
+                                borderRight: "1px solid rgba(255,255,255,0.14)",
+                                paddingRight: "2px",
+                              }}
+                            >
+                              {String(rank).padStart(2, "0")}
+                            </span>
+
+                            {showLogos && (
+                              <span style={{ width: `${logoBox + 4}px`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                                <span style={{ width: `${logoBox}px`, height: `${logoBox}px`, borderRadius: "2.5px", background: "#ffffff", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+                                  <TeamLogoImg logo={logoMap.get(row.teamId)} fontSize={rowFs} sizePx={Math.max(8, logoBox - 2)} />
+                                </span>
+                              </span>
+                            )}
+
+                            <span style={{ flex: 1, minWidth: 0, paddingLeft: "4px", fontSize: rowFs, fontWeight: 700, color: t.cellText, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {getDisplayTeamName(row.teamId, row.teamName)}
+                            </span>
+
+                            <span style={{ width: statW, textAlign: "center", fontSize: rowFs, fontFamily: "monospace", color: t.cellText, opacity: 0.9 }}>
+                              {String(row.matchCount).padStart(2, "0")}
+                            </span>
+                            <span style={{ width: statW, textAlign: "center", fontSize: rowFs, fontFamily: "monospace", color: row.chickenDinners > 0 ? "#fde047" : t.cellText, opacity: row.chickenDinners > 0 ? 1 : 0.85 }}>
+                              {String(row.chickenDinners).padStart(2, "0")}
+                            </span>
+                            <span style={{ width: statW, textAlign: "center", fontSize: rowFs, fontFamily: "monospace", color: t.cellText, opacity: 0.9 }}>
+                              {String(row.placementPoints).padStart(2, "0")}
+                            </span>
+                            <span style={{ width: statW, textAlign: "center", fontSize: rowFs, fontFamily: "monospace", color: t.cellText, opacity: 0.9 }}>
+                              {String(row.totalKills).padStart(2, "0")}
+                            </span>
+                            <span style={{ width: totalW, textAlign: "center", fontSize: rowFs, fontWeight: 900, fontFamily: "monospace", color: "#ffffff" }}>
+                              {String(row.totalPoints).padStart(2, "0")}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      // Team Kills (warhead) or Top Fraggers in identical poster style
+      const items =
+        activeTab === "warhead"
+          ? warheadData.map((r) => ({
+              id: r.teamId,
+              label: getDisplayTeamName(r.teamId, r.teamName),
+              kills: r.totalKills,
+              logo: logoMap.get(r.teamId),
+            }))
+          : topFraggers.map((p, i) => ({
+              id: `${p.name}-${i}`,
+              label: p.name,
+              kills: p.kills,
+              logo: undefined as string | undefined,
+            }));
+
+      if (items.length === 0) {
+        return (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+            <span style={{ fontSize: "26px" }}>{activeTab === "warhead" ? "💀" : "🔫"}</span>
+            <p style={{ color: t.cellText, fontWeight: 700, fontSize: "11px" }}>No data yet</p>
+          </div>
+        );
+      }
+
+      const top = items[0];
+      const rest = items.slice(1, 20);
+      const showItemLogo = activeTab === "warhead" && showLogos;
+      const twoCol = isWide || rest.length > 14;
+      const perColCount = twoCol ? Math.ceil(rest.length / 2) : rest.length;
+      const cols = twoCol
+        ? [rest.slice(0, perColCount), rest.slice(perColCount)].filter((c) => c.length > 0)
+        : rest.length > 0 ? [rest] : [];
+      const rowFs = perColCount > 12 ? "6.6px" : "7.5px";
+      const rowGap = perColCount > 12 ? "1.8px" : "2.5px";
+      const logoBox = perColCount > 12 ? 12 : 13;
+
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+          <div style={{ flexShrink: 0, display: "flex", alignItems: "stretch", gap: "4px", marginBottom: rest.length > 0 ? "4px" : "0px", height: isWide ? "26px" : "32px" }}>
+            <div
+              style={{
+                width: isWide ? "26px" : "31px",
+                background: t.badgeBg,
+                color: t.badgeText,
+                borderRadius: "5px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontFamily: condFont,
+                fontSize: isWide ? "15px" : "18px",
+                fontWeight: 900,
+                lineHeight: 1,
+                flexShrink: 0,
+              }}
+            >
+              01
+            </div>
+
+            {showItemLogo && (
+              <div
+                style={{
+                  width: isWide ? "26px" : "31px",
+                  background: "#ffffff",
+                  borderRadius: "5px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  overflow: "hidden",
+                  padding: "2px",
+                }}
+              >
+                <TeamLogoImg logo={top.logo} fontSize="14px" sizePx={isWide ? 20 : 23} />
+              </div>
+            )}
+
+            <div
+              style={{
+                flex: 1,
+                minWidth: 0,
+                background: t.tableBg,
+                border: `1px solid ${t.tableBorder}`,
+                borderRadius: "5px",
+                display: "flex",
+                alignItems: "stretch",
+                overflow: "hidden",
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 0, padding: "0 8px", display: "flex", alignItems: "center", gap: "4px" }}>
+                <span style={{ color: t.accentColor, fontSize: "8px", flexShrink: 0 }}>★</span>
+                <span style={{ color: "#ffffff", fontSize: isWide ? "8.5px" : "10px", fontWeight: 800, textTransform: "uppercase", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {top.label}
+                </span>
+              </div>
+              <div
+                style={{
+                  width: isWide ? "30px" : "34px",
+                  background: t.badgeBg,
+                  color: t.badgeText,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <span style={{ fontSize: "4.5px", fontWeight: 800, letterSpacing: "0.06em", opacity: 0.72, lineHeight: 1 }}>KILLS</span>
+                <span style={{ fontFamily: condFont, fontSize: isWide ? "13px" : "15px", fontWeight: 900, lineHeight: 0.95 }}>
+                  {String(top.kills).padStart(2, "0")}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {cols.length > 0 && (
+            <div style={{ flex: 1, minHeight: 0, display: "flex", gap: "5px" }}>
+              {cols.map((col, ci) => (
+                <div key={ci} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", padding: "0 4px 2px", flexShrink: 0, fontSize: "5px", fontWeight: 700, letterSpacing: "0.06em", color: t.headerText, textTransform: "uppercase" }}>
+                    <span style={{ width: "18px", textAlign: "center" }}>RANK</span>
+                    {showItemLogo && <span style={{ width: `${logoBox + 4}px`, textAlign: "center" }}>LOGO</span>}
+                    <span style={{ flex: 1, paddingLeft: "4px" }}>{activeTab === "warhead" ? "TEAM" : "PLAYER"}</span>
+                    <span style={{ width: "26px", textAlign: "center", color: "#ffffff" }}>KILLS</span>
+                  </div>
+                  <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: rowGap }}>
+                    {col.map((item, idx) => {
+                      const rank = 2 + ci * perColCount + idx;
+                      return (
+                        <div
+                          key={item.id}
+                          style={{
+                            flex: 1,
+                            minHeight: 0,
+                            display: "flex",
+                            alignItems: "center",
+                            padding: "0 4px",
+                            borderRadius: "4px",
+                            background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                            border: `1px solid ${t.rowBorder}`,
+                          }}
+                        >
+                          <span style={{ width: "18px", textAlign: "center", fontSize: rowFs, fontWeight: 800, fontFamily: "monospace", color: t.rankDefaultText, borderRight: "1px solid rgba(255,255,255,0.14)", paddingRight: "2px" }}>
+                            {String(rank).padStart(2, "0")}
+                          </span>
+                          {showItemLogo && (
+                            <span style={{ width: `${logoBox + 4}px`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                              <span style={{ width: `${logoBox}px`, height: `${logoBox}px`, borderRadius: "2.5px", background: "#ffffff", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+                                <TeamLogoImg logo={item.logo} fontSize={rowFs} sizePx={Math.max(8, logoBox - 2)} />
+                              </span>
+                            </span>
+                          )}
+                          <span style={{ flex: 1, minWidth: 0, paddingLeft: "4px", fontSize: rowFs, fontWeight: 700, color: t.cellText, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {item.label}
+                          </span>
+                          <span style={{ width: "26px", textAlign: "center", fontSize: rowFs, fontWeight: 900, fontFamily: "monospace", color: "#ffffff" }}>
+                            {String(item.kills).padStart(2, "0")}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    return (
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: cardAspect, background: t.bg }}>
+        <CardBgImage src={t.bgImage} />
+        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
+        <div className="relative z-10 h-full flex flex-col" style={{ padding: isWide ? "6px 10px" : "9px 10px 7px" }}>
+          {renderPosterHeader()}
+          {renderBody()}
+          {renderPosterFooter()}
+        </div>
+      </div>
+    );
+  };
+
+  const renderCard = (t: Theme) => {
+    if (t.layout === "poster") return renderPosterCard(t);
+
     const isLandscape = format === "landscape";
-    const sqAspect    = "1/1"; // always 1:1 for non-landscape (square)
+    const sqAspect    = format === "poster" ? "4/5" : "1/1";
     const borderDecor = t.layout === "accent-bar" ? { borderLeft: `5px solid ${t.accentColor}` } : t.layout === "bold" ? { border: `3px solid ${t.accentColor}30` } : {};
 
-    // ── SQUARE: per-layout card structure ──
+    // ── SQUARE / POSTER: per-layout card structure ──
     if (!isLandscape) {
       const ac = t.accentColor;
       const tableContent = (
         <div style={{ flex: 1, overflow: "hidden", minHeight: 0, height: "100%", display: "flex", flexDirection: "column" }}>
-          {standingsTab === "table" && renderTableSquare(t)}
-          {standingsTab === "warhead" && renderList(t, warheadData, "warhead")}
-          {standingsTab === "fraggers" && renderList(t, topFraggers, "fraggers")}
+          {activeTab === "table" && renderTableSquare(t)}
+          {activeTab === "warhead" && renderList(t, warheadData, "warhead")}
+          {activeTab === "fraggers" && renderList(t, topFraggers, "fraggers")}
         </div>
       );
 
-      // ── BANNER: prominent accent top-bar containing title ──
       if (t.layout === "banner") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: sqAspect, background: t.bg }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col">
-            {/* Accent top bar — the defining feature of banner layout */}
             <div style={{ background: `linear-gradient(90deg,${ac}60 0%,${ac}25 60%,transparent 100%)`, borderBottom: `3px solid ${ac}`, padding: "10px 12px", flexShrink: 0, borderLeft: `6px solid ${ac}` }}>
               <h2 style={{ color: t.titleColor, fontWeight: 900, fontSize: "15px", textShadow: t.titleShadow, letterSpacing: "0.04em", lineHeight: 1.1 }}>{tournament.name}</h2>
               <span style={{ fontSize: "7px", color: t.badgeText, fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase" }}>{badgeLabel}</span>
             </div>
-            <div className="flex-1 px-3 py-2">{tableContent}</div>
+            <div className="flex-1 px-3 py-2" style={{ minHeight: 0 }}>{tableContent}</div>
             <div className="px-3 pb-2">{renderFooter(t)}</div>
           </div>
         </div>
       );
 
-      // ── SPLIT: vertical sidebar title on the left ──
       if (t.layout === "split") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: sqAspect, background: t.bg }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full" style={{ display: "flex" }}>
-            {/* Left sidebar with vertical title */}
             <div style={{ width: "28px", flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", padding: "10px 0", background: `linear-gradient(to bottom,${ac}35,${ac}10)`, borderRight: `2px solid ${ac}50` }}>
               <div style={{ width: "2px", height: "20px", background: ac, borderRadius: "1px", flexShrink: 0 }} />
               <span style={{ writingMode: "vertical-rl", transform: "rotate(180deg)", color: t.titleColor, fontWeight: 900, fontSize: "9px", letterSpacing: "0.12em", textShadow: t.titleShadow, flex: 1, display: "flex", alignItems: "center", justifyContent: "center", textTransform: "uppercase" }}>
@@ -515,82 +974,74 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
               </span>
               <div style={{ width: "2px", height: "20px", background: ac, borderRadius: "1px", flexShrink: 0 }} />
             </div>
-            {/* Right: badge + table + footer */}
-            <div className="flex-1 flex flex-col" style={{ padding: "8px 10px 8px 8px" }}>
+            <div className="flex-1 flex flex-col" style={{ padding: "8px 10px 8px 8px", minWidth: 0 }}>
               <div style={{ fontSize: "7px", color: t.badgeText, background: t.badgeBg, border: `1px solid ${t.badgeBorder}`, borderRadius: "4px", padding: "2px 6px", alignSelf: "flex-start", marginBottom: "5px", flexShrink: 0 }}>{badgeLabel}</div>
-              <div className="flex-1">{tableContent}</div>
+              <div className="flex-1" style={{ minHeight: 0 }}>{tableContent}</div>
               {renderFooter(t)}
             </div>
           </div>
         </div>
       );
 
-      // ── BOLD: large centered title + accent divider ──
       if (t.layout === "bold") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "24px", background: t.bg, border: `3px solid ${ac}40` }}>
-          <CardBgImage src={t.bgImage} borderRadius="20px" />
-          {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "20px" }} />}
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: sqAspect, background: t.bg, border: `3px solid ${ac}40` }}>
+          <CardBgImage src={t.bgImage} />
+          {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col px-4">
-            {/* Large title block */}
-            <div style={{ flexShrink: 0, textAlign: "center", paddingTop: "16px", paddingBottom: "10px", borderBottom: `2px solid ${ac}50`, marginBottom: "8px" }}>
-              <h2 style={{ color: t.titleColor, fontWeight: 900, fontSize: "20px", textShadow: t.titleShadow, letterSpacing: "0.06em", lineHeight: 1.1 }}>{tournament.name}</h2>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginTop: "6px" }}>
+            <div style={{ flexShrink: 0, textAlign: "center", paddingTop: "14px", paddingBottom: "8px", borderBottom: `2px solid ${ac}50`, marginBottom: "6px" }}>
+              <h2 style={{ color: t.titleColor, fontWeight: 900, fontSize: "18px", textShadow: t.titleShadow, letterSpacing: "0.06em", lineHeight: 1.1 }}>{tournament.name}</h2>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginTop: "5px" }}>
                 <div style={{ height: "2px", flex: 1, background: `linear-gradient(to right,transparent,${ac})` }} />
-                <span style={{ fontSize: "8px", fontWeight: 800, color: ac, letterSpacing: "0.1em", textTransform: "uppercase", whiteSpace: "nowrap" }}>{badgeLabel}</span>
+                <span style={{ fontSize: "7.5px", fontWeight: 800, color: ac, letterSpacing: "0.1em", textTransform: "uppercase", whiteSpace: "nowrap" }}>{badgeLabel}</span>
                 <div style={{ height: "2px", flex: 1, background: `linear-gradient(to left,transparent,${ac})` }} />
               </div>
             </div>
-            <div className="flex-1">{tableContent}</div>
+            <div className="flex-1" style={{ minHeight: 0 }}>{tableContent}</div>
             <div className="py-2">{renderFooter(t)}</div>
           </div>
         </div>
       );
 
-      // ── MINIMAL: floating text, no box, airy layout ──
       if (t.layout === "minimal") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: sqAspect, background: t.bg }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
-          <div className="relative z-10 h-full flex flex-col" style={{ padding: "14px 14px 10px" }}>
-            <div style={{ flexShrink: 0, marginBottom: "8px" }}>
+          <div className="relative z-10 h-full flex flex-col" style={{ padding: "12px 12px 8px" }}>
+            <div style={{ flexShrink: 0, marginBottom: "6px" }}>
               <h2 style={{ color: t.titleColor, fontWeight: 700, fontSize: "12px", letterSpacing: "0.06em", textTransform: "uppercase", opacity: 0.85 }}>{tournament.name}</h2>
-              <div style={{ height: "1px", background: `${ac}60`, marginTop: "5px" }} />
+              <div style={{ height: "1px", background: `${ac}60`, marginTop: "4px" }} />
               <span style={{ fontSize: "7px", color: t.legendText, fontWeight: 500, letterSpacing: "0.08em" }}>{badgeLabel}</span>
             </div>
-            <div className="flex-1">{tableContent}</div>
+            <div className="flex-1" style={{ minHeight: 0 }}>{tableContent}</div>
             {renderFooter(t)}
           </div>
         </div>
       );
 
-      // ── ACCENT-BAR: full-card accent gradient tint, pill title ──
       if (t.layout === "accent-bar") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, borderLeft: `6px solid ${ac}` }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: sqAspect, background: t.bg, borderLeft: `6px solid ${ac}` }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
-          {/* Full-card left-to-right accent tint */}
           <div className="absolute inset-0" style={{ background: `linear-gradient(90deg,${ac}20 0%,${ac}06 40%,transparent 100%)` }} />
-          <div className="relative z-10 h-full flex flex-col px-3 py-3">
+          <div className="relative z-10 h-full flex flex-col px-3 py-2.5">
             <div style={{ flexShrink: 0, marginBottom: "6px", textAlign: "center" }}>
-              <div style={{ display: "inline-block", background: ac, borderRadius: "8px", padding: "4px 14px", marginBottom: "3px" }}>
-                <h2 style={{ color: "#000", fontWeight: 900, fontSize: "12px", letterSpacing: "0.04em" }}>{tournament.name}</h2>
+              <div style={{ display: "inline-block", background: ac, borderRadius: "8px", padding: "3px 12px", marginBottom: "2px" }}>
+                <h2 style={{ color: "#000", fontWeight: 900, fontSize: "11px", letterSpacing: "0.04em" }}>{tournament.name}</h2>
               </div>
               <div><span style={{ fontSize: "7px", color: t.badgeText, fontWeight: 600 }}>{badgeLabel}</span></div>
             </div>
-            <div className="flex-1">{tableContent}</div>
+            <div className="flex-1" style={{ minHeight: 0 }}>{tableContent}</div>
             {renderFooter(t)}
           </div>
         </div>
       );
 
-      // ── COMPACT: dense terminal — inline title + count ──
       if (t.layout === "compact") return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "12px", background: t.bg, border: `1px solid ${ac}25` }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: sqAspect, background: t.bg, border: `1px solid ${ac}25` }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col" style={{ padding: "8px 10px" }}>
-            {/* Dense title row */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "5px", flexShrink: 0, borderBottom: `1px solid ${ac}30`, paddingBottom: "5px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "5px", flexShrink: 0, borderBottom: `1px solid ${ac}30`, paddingBottom: "4px" }}>
               <div>
                 <span style={{ color: t.titleColor, fontWeight: 900, fontSize: "11px", letterSpacing: "0.02em" }}>{tournament.name}</span>
                 <span style={{ color: t.legendText, fontSize: "7px", marginLeft: "6px" }}>{badgeLabel}</span>
@@ -599,21 +1050,20 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
                 <span style={{ color: ac, fontSize: "11px", fontWeight: 900, fontFamily: "monospace" }}>{filteredStandings.length}</span>
               </div>
             </div>
-            <div className="flex-1">{tableContent}</div>
+            <div className="flex-1" style={{ minHeight: 0 }}>{tableContent}</div>
             {renderFooter(t)}
           </div>
         </div>
       );
 
-      // ── DEFAULT: standard glass card ──
       return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: sqAspect, scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
-          <CardBgImage src={t.bgImage} borderRadius="20px" />
-          {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "20px" }} />}
-          <div className="relative z-10 px-3 py-3 h-full flex flex-col">
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: sqAspect, background: t.bg }}>
+          <CardBgImage src={t.bgImage} />
+          {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
+          <div className="relative z-10 px-3 py-2.5 h-full flex flex-col">
             {renderTitle(t)}
-            <div className="flex-1">{tableContent}</div>
-            {standingsTab === "table" && <div style={{ textAlign: "center", marginTop: "2px", fontSize: "6px", color: t.legendText }}>🍗 Dinners · M Matches · P Placement · E Eliminations · T Total</div>}
+            <div className="flex-1" style={{ minHeight: 0 }}>{tableContent}</div>
+            {activeTab === "table" && <div style={{ textAlign: "center", marginTop: "2px", fontSize: "6px", color: t.legendText }}>🍗 Dinners · M Matches · P Placement · E Eliminations · T Total</div>}
             {renderFooter(t)}
           </div>
         </div>
@@ -623,15 +1073,14 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
     const ac = t.accentColor;
     const lsContent = (
       <div style={{ flex: 1, overflow: "hidden", minHeight: 0, height: "100%", display: "flex", flexDirection: "column" }}>
-        {standingsTab === "table" && renderTableLandscape(t)}
-        {standingsTab === "warhead" && renderList(t, warheadData, "warhead")}
-        {standingsTab === "fraggers" && renderList(t, topFraggers, "fraggers")}
+        {activeTab === "table" && renderTableLandscape(t)}
+        {activeTab === "warhead" && renderList(t, warheadData, "warhead")}
+        {activeTab === "fraggers" && renderList(t, topFraggers, "fraggers")}
       </div>
     );
 
-    // banner landscape: thick left-bar accent header (no side-by-side)
     if (t.layout === "banner") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: "16/9", background: t.bg }}>
         <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col">
@@ -645,9 +1094,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       </div>
     );
 
-    // split landscape: left sidebar with rotated title
     if (t.layout === "split") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: "16/9", background: t.bg }}>
         <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full" style={{ display: "flex" }}>
@@ -656,7 +1104,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
             <span style={{ writingMode: "vertical-rl", transform: "rotate(180deg)", color: t.titleColor, fontWeight: 900, fontSize: "7px", letterSpacing: "0.1em", flex: 1, display: "flex", alignItems: "center", justifyContent: "center", textTransform: "uppercase" }}>{tournament.name.slice(0, 16)}</span>
             <div style={{ width: "1px", height: "12px", background: ac, flexShrink: 0 }} />
           </div>
-          <div className="flex-1 flex flex-col" style={{ padding: "6px 8px" }}>
+          <div className="flex-1 flex flex-col" style={{ padding: "6px 8px", minWidth: 0 }}>
             <div style={{ fontSize: "6px", color: t.badgeText, marginBottom: "4px", flexShrink: 0 }}>{badgeLabel}</div>
             {lsContent}
             {renderFooter(t)}
@@ -665,11 +1113,10 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       </div>
     );
 
-    // bold landscape: centered title + dividers
     if (t.layout === "bold") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "24px", border: `2px solid ${ac}40`, background: t.bg }}>
-        <CardBgImage src={t.bgImage} borderRadius="20px" />
-        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "20px" }} />}
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: "16/9", border: `2px solid ${ac}40`, background: t.bg }}>
+        <CardBgImage src={t.bgImage} />
+        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "6px 12px" }}>
           <div style={{ flexShrink: 0, textAlign: "center", marginBottom: "4px", borderBottom: `1px solid ${ac}50`, paddingBottom: "4px" }}>
             <span style={{ fontSize: "13px", fontWeight: 900, color: t.titleColor, textShadow: t.titleShadow, letterSpacing: "0.06em" }}>{tournament.name}</span>
@@ -681,9 +1128,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       </div>
     );
 
-    // minimal landscape: thin underline title, floating data
     if (t.layout === "minimal") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg }}>
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: "16/9", background: t.bg }}>
         <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "8px 12px" }}>
@@ -698,9 +1144,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       </div>
     );
 
-    // accent-bar landscape: pill title + card tint
     if (t.layout === "accent-bar") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", borderLeft: `5px solid ${ac}`, background: t.bg }}>
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: "16/9", borderLeft: `5px solid ${ac}`, background: t.bg }}>
         <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="absolute inset-0" style={{ background: `linear-gradient(90deg,${ac}18 0%,transparent 50%)` }} />
@@ -715,9 +1160,8 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       </div>
     );
 
-    // compact landscape: dense terminal header
     if (t.layout === "compact") return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "10px", border: `1px solid ${ac}25`, background: t.bg }}>
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: "16/9", border: `1px solid ${ac}25`, background: t.bg }}>
         <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "6px 8px" }}>
@@ -734,11 +1178,10 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       </div>
     );
 
-    // default landscape: title + badge side by side
     return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: "16/9", scrollSnapAlign: "center", borderRadius: "20px", background: t.bg, ...borderDecor }}>
-        <CardBgImage src={t.bgImage} borderRadius="20px" />
-        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "20px" }} />}
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: "16/9", background: t.bg, ...borderDecor }}>
+        <CardBgImage src={t.bgImage} />
+        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: "10px 12px" }}>
           <div className="flex items-center justify-between" style={{ marginBottom: "6px", flexShrink: 0 }}>
             <span style={{ fontSize: "12px", fontWeight: 900, color: t.titleColor, textShadow: t.titleShadow }}>{tournament.name}</span>
@@ -751,57 +1194,45 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
     );
   };
 
-
-  // Editor mode
-  if (editingIdx !== null) {
-    return (
-      <TemplateEditor
-        renderCard={renderCard}
-        themeIdx={editingIdx}
-        onBack={() => setEditingIdx(null)}
-        exportFileName={`${tournament.name || "standings"}-${standingsTab}`}
-        format={format}
-        onFormatChange={setFormat}
-        showLogos={showLogos}
-        onToggleLogos={toggleShowLogos}
-        nameMode={nameMode}
-        onNameModeChange={setNameMode}
-      />
-    );
-  }
-
   return (
-    <div className="fixed inset-0 z-[55] flex flex-col" style={{ background: "#0a0a0a" }}>
-      <div className="shrink-0 flex items-center justify-between px-4 pt-4 pb-2">
-        <button onClick={onClose} className="text-white/70 hover:text-white bg-white/5 border border-white/10 p-2 rounded-xl transition-all"><X className="h-5 w-5" /></button>
-        <div className="flex items-center gap-2">
-          <p className="text-xs font-bold tracking-widest text-white/30">STANDINGS</p>
-          {tournament.splitEnabled && <GroupFilterDropdown value={groupFilter} onChange={setGroupFilter} groupCount={tournament.groupCount ?? 2} showFinal={tournament.teams.some(t => t.group === "final")} />}
-        </div>
-        <ExportPopover onEdit={() => setEditingIdx(activeIdx)} onShare={() => capture(false)} onDownload={() => capture(true)} format={format} onFormatChange={setFormat} nameMode={nameMode} onNameModeChange={setNameMode}>
-          <button
-            type="button"
-            onClick={toggleShowLogos}
-            aria-pressed={showLogos}
-            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors active:scale-95"
-            style={{
-              background: showLogos ? "rgba(245,158,11,0.14)" : "rgba(255,255,255,0.04)",
-              color: showLogos ? "#fbbf24" : "rgba(255,255,255,0.65)",
-            }}
-          >
-            <span className="flex items-center gap-1.5">
-              <ImageIcon className="h-3.5 w-3.5" />
-              Logos
-            </span>
-            <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center transition-all ${
-              showLogos ? "bg-amber-500 border-amber-500" : "border-white/30"
-            }`}>
-              {showLogos && <Check className="h-2.5 w-2.5 text-black" strokeWidth={3} />}
-            </span>
-          </button>
-        </ExportPopover>
-      </div>
-      <ThemeCarousel renderCard={renderCard} initialIndex={activeIdx} onActiveIndexChange={handleActiveIndexChange} />
-    </div>
+    <PosterModalShell
+      title="Standing tables"
+      onClose={onClose}
+      headerRight={
+        tournament.splitEnabled ? (
+          <GroupFilterDropdown
+            value={groupFilter}
+            onChange={setGroupFilter}
+            groupCount={tournament.groupCount ?? 2}
+            showFinal={tournament.teams.some((t) => t.group === "final")}
+          />
+        ) : undefined
+      }
+      format={format}
+      onFormatChange={setFormat}
+      nameMode={nameMode}
+      onNameModeChange={setNameMode}
+      showLogos={showLogos}
+      onToggleLogos={toggleShowLogos}
+      posterMeta={posterMeta}
+      onPosterMetaChange={setPosterMeta}
+      modeLabel={
+        activeTab === "table"
+          ? "Overall standings"
+          : activeTab === "warhead"
+            ? "Team kills"
+            : "Top fraggers"
+      }
+      modeOptions={[
+        { key: "table", label: "Overall standings" },
+        { key: "warhead", label: "Team kills" },
+        { key: "fraggers", label: "Top fraggers" },
+      ]}
+      modeValue={activeTab}
+      onModeChange={(k) => setActiveTab(k as "table" | "warhead" | "fraggers")}
+      exportFileName={`${tournament.name || "standings"}-${activeTab}.png`}
+      shareTitle={tournament.name || "Standings"}
+      renderCard={(theme) => renderCard(theme)}
+    />
   );
 }

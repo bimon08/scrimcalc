@@ -117,12 +117,14 @@ export function NameModeTogglePill({
 export function TeamLogoImg({
   logo,
   fontSize,
+  sizePx,
 }: {
   logo?: string | null;
   fontSize: string;
+  sizePx?: number;
 }) {
   const src = resolveTeamLogo(logo);
-  const px = Math.min(14, Math.max(6.8, Number((parseFloat(fontSize) * 1.25).toFixed(1))));
+  const px = sizePx ?? Math.min(14, Math.max(6.8, Number((parseFloat(fontSize) * 1.25).toFixed(1))));
   const [useCover, setUseCover] = useState(false);
   const [mipSrc, setMipSrc] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);

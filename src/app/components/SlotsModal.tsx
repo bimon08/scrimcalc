@@ -1,21 +1,16 @@
 "use client";
-import { useState, useCallback, useRef } from "react";
-import { X, Check, Image as ImageIcon } from "lucide-react";
-import { toast } from "sonner";
+import { useState } from "react";
+import { Check, Users } from "lucide-react";
 import { Tournament } from "@/lib/types";
 import { resolveTeamDisplayLabel } from "@/lib/registrationValidation";
-import { exportCardAsImage } from "@/lib/exportCapture";
 import standingsThemes from "@/lib/standingsThemes";
 import GroupFilterDropdown from "./GroupFilterDropdown";
-import ExportPopover from "./ExportPopover";
-import ThemeCarousel from "./ThemeCarousel";
-import TemplateEditor from "./TemplateEditor";
+import PosterModalShell, { PosterFormat, usePosterMetaPreference } from "./PosterModalShell";
 import { TeamLogoImg, useShowTeamLogosPreference, useTeamNameModePreference } from "./TeamLogoImg";
 import { CardBgImage } from "./CardBgImage";
 
 const APP_NAME = "ScrimCalc";
 type Theme = typeof standingsThemes[0];
-type Format = "square" | "landscape";
 
 interface Props {
   tournament: Tournament;
@@ -25,23 +20,17 @@ interface Props {
 }
 
 export default function SlotsModal({ tournament, groupFilter, setGroupFilter, onClose }: Props) {
-  const cardRef = useRef<HTMLDivElement>(null);
-  const [activeIdx, setActiveIdx]       = useState(0);
-  const [editingIdx, setEditingIdx]     = useState<number | null>(null);
-  const [format, setFormat]             = useState<Format>("landscape");
+  const [format, setFormat]             = useState<PosterFormat>("poster");
   const [startSlotStr, setStartSlotStr] = useState("3");
   const [showRoster, setShowRoster]     = useState(false);
   const [showLogos, toggleShowLogos]    = useShowTeamLogosPreference();
   const [nameMode, setNameMode]         = useTeamNameModePreference();
+  const [posterMeta, setPosterMeta]     = usePosterMetaPreference();
 
   const getSlotTeamLabel = (row: (typeof tournament.teams)[number]) =>
     resolveTeamDisplayLabel(row, row.name, nameMode);
 
   const startSlot = Math.max(1, parseInt(startSlotStr) || 1);
-
-  const handleActiveIndexChange = (i: number) => {
-    setActiveIdx(i);
-  };
 
   // ── Slot data ────────────────────────────────────────────────────────────
 
@@ -54,23 +43,6 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
     6
   );
   const totalPlayers = slotAssignments.reduce((s, t) => s + (t.players ?? []).length, 0);
-
-  // ── Capture ──────────────────────────────────────────────────────────────
-
-  const capture = useCallback(async (download: boolean) => {
-    const el = cardRef.current;
-    if (!el) {
-      toast.error("Card not ready");
-      return;
-    }
-
-    await exportCardAsImage({
-      element: el,
-      fileName: `${tournament.name || "slots"}-list.png`,
-      shareTitle: tournament.name || "Slot List",
-      download,
-    });
-  }, [tournament.name]);
 
   // ── Landscape Content ───────────────────────────────────────────────────
 
@@ -299,17 +271,325 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
 
   // ── Card Renderer ───────────────────────────────────────────────────────
 
-  const renderCard = (t: Theme, cardIdx: number) => {
+  const renderPosterCard = (t: Theme) => {
+    const isWide = format === "landscape";
+    const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
+    const condFont = "'Barlow Condensed', 'Inter', sans-serif";
+    const modeTitle = showRoster ? "TEAM ROSTER" : "OFFICIAL SLOT LIST";
+    const groupText =
+      tournament.splitEnabled && groupFilter !== "all"
+        ? groupFilter === "final"
+          ? "FINAL"
+          : `GROUP ${groupFilter}`
+        : "";
+    const headerTitle = (tournament.name || "SCRIMS").toUpperCase();
+    const titleSize = isWide
+      ? headerTitle.length > 20 ? "15px" : "18px"
+      : headerTitle.length > 22 ? "16px" : headerTitle.length > 14 ? "19px" : "22px";
+
+    const renderPosterHeader = () => (
+      <div style={{ flexShrink: 0, marginBottom: isWide ? "4px" : "6px" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", minHeight: "12px", marginBottom: isWide ? "1px" : "3px" }}>
+          <span style={{ fontSize: "6px", fontWeight: 600, color: "rgba(255,255,255,0.88)", minWidth: "48px" }}>
+            {posterMeta.weekDay.trim()}
+          </span>
+          <div style={{ textAlign: "center", flex: 1, padding: "0 4px" }}>
+            {posterMeta.organiser.trim() && (
+              <>
+                <div style={{ fontSize: "7.5px", fontWeight: 700, color: "#ffffff", lineHeight: 1.05 }}>
+                  {posterMeta.organiser.trim()}
+                </div>
+                <div style={{ fontSize: "4.5px", fontWeight: 700, letterSpacing: "0.28em", color: "rgba(224,242,254,0.75)", marginTop: "1px" }}>
+                  PRESENTS
+                </div>
+              </>
+            )}
+          </div>
+          <div style={{ minWidth: "48px", display: "flex", justifyContent: "flex-end" }}>
+            {groupText && (
+              <span style={{ fontSize: "5.5px", fontWeight: 800, color: t.badgeText, background: t.badgeBg, borderRadius: "3px", padding: "1px 4px", letterSpacing: "0.06em" }}>
+                {groupText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div style={{ textAlign: "center" }}>
+          <div style={{ fontSize: isWide ? "7px" : "8.5px", fontWeight: 800, letterSpacing: "0.16em", color: "rgba(224,242,254,0.92)", textTransform: "uppercase", lineHeight: 1.1 }}>
+            {modeTitle}
+          </div>
+          <div
+            style={{
+              fontFamily: condFont,
+              fontSize: titleSize,
+              fontWeight: 900,
+              color: t.titleColor,
+              textShadow: t.titleShadow,
+              letterSpacing: "0.02em",
+              lineHeight: 0.94,
+              marginTop: "1px",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {headerTitle}
+          </div>
+        </div>
+      </div>
+    );
+
+    const renderPosterFooter = () => (
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: isWide ? "3px" : "5px", minHeight: "10px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          {posterMeta.gameLabel.trim() && (
+            <span
+              style={{
+                fontFamily: condFont,
+                fontSize: "7px",
+                fontWeight: 900,
+                letterSpacing: "0.05em",
+                color: "#ffffff",
+                textTransform: "uppercase",
+                opacity: 0.92,
+                lineHeight: 1,
+              }}
+            >
+              {posterMeta.gameLabel.trim()}
+            </span>
+          )}
+          {showRoster && (
+            <span style={{ fontSize: "5.5px", fontWeight: 700, color: t.legendText }}>
+              · {totalPlayers} Players
+            </span>
+          )}
+        </div>
+        <span style={{ fontSize: "6px", fontWeight: 700, letterSpacing: "0.08em", color: t.footerText }}>
+          {APP_NAME}
+        </span>
+      </div>
+    );
+
+    const renderBody = () => {
+      if (slotAssignments.length === 0) {
+        return (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+            <span style={{ fontSize: "26px" }}>🎯</span>
+            <p style={{ color: t.cellText, fontWeight: 700, fontSize: "11px" }}>No teams registered</p>
+          </div>
+        );
+      }
+
+      const total = slotAssignments.length;
+
+      if (showRoster) {
+        const playerSlots = Math.max(1, maxPlayers);
+        const rFs = total > 16 ? "5px" : total > 12 ? "5.6px" : total > 8 ? "6.2px" : "7px";
+        const rGap = total > 14 ? "1.5px" : "2px";
+        const slotW = total > 14 ? "14px" : "17px";
+        const teamW = isWide ? "66px" : "56px";
+
+        return (
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", alignItems: "center", padding: "0 4px 2px", flexShrink: 0, fontSize: "5px", fontWeight: 700, letterSpacing: "0.06em", color: t.headerText, textTransform: "uppercase" }}>
+              <span style={{ width: slotW, textAlign: "center" }}>SLOT</span>
+              <span style={{ width: teamW, paddingLeft: "4px" }}>TEAM</span>
+              {Array.from({ length: playerSlots }, (_, i) => (
+                <span key={i} style={{ flex: 1, textAlign: "center" }}>P{i + 1}</span>
+              ))}
+            </div>
+            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: rGap }}>
+              {slotAssignments.map((row, idx) => {
+                const players = (row.players ?? []).slice(0, playerSlots);
+                const padded = [...players, ...Array(playerSlots - players.length).fill("")];
+                return (
+                  <div
+                    key={row.id}
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      padding: "0 4px",
+                      borderRadius: "4px",
+                      background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                      border: `1px solid ${t.rowBorder}`,
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: slotW,
+                        height: "75%",
+                        minHeight: "10px",
+                        borderRadius: "2.5px",
+                        background: t.badgeBg,
+                        color: t.badgeText,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontFamily: condFont,
+                        fontSize: total > 14 ? "6.5px" : "8px",
+                        fontWeight: 900,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {String(row.slot).padStart(2, "0")}
+                    </span>
+
+                    <span style={{ width: teamW, paddingLeft: "4px", fontSize: rFs, fontWeight: 700, color: t.cellText, display: "flex", alignItems: "center", gap: "2px", minWidth: 0 }}>
+                      {showLogos && (
+                        <span style={{ width: "10px", height: "10px", borderRadius: "2px", background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
+                          <TeamLogoImg logo={row.logo} fontSize={rFs} sizePx={8} />
+                        </span>
+                      )}
+                      <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {getSlotTeamLabel(row)}
+                      </span>
+                    </span>
+
+                    {padded.map((p, pi) => (
+                      <span
+                        key={pi}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          textAlign: "center",
+                          fontSize: rFs,
+                          fontWeight: 600,
+                          color: p ? t.cellText : "rgba(255,255,255,0.28)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          padding: "0 1px",
+                        }}
+                      >
+                        {p || "—"}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+
+      const numCols = isWide ? (total > 18 ? 3 : 2) : (total > 12 ? 2 : 1);
+      const perCol = Math.ceil(total / numCols);
+      const cols: typeof slotAssignments[] = [];
+      for (let c = 0; c < numCols; c++) {
+        const s = slotAssignments.slice(c * perCol, (c + 1) * perCol);
+        if (s.length > 0) cols.push(s);
+      }
+
+      const fs = numCols === 1
+        ? (perCol > 9 ? "7.8px" : "8.8px")
+        : numCols === 2
+          ? (perCol > 13 ? "5.8px" : perCol > 10 ? "6.6px" : "7.4px")
+          : (perCol > 10 ? "5.2px" : "6px");
+      const slotBadgeW = numCols === 1 ? "20px" : numCols === 2 ? "16px" : "14px";
+      const slotFs = numCols === 1 ? "9.5px" : numCols === 2 ? "8px" : "7px";
+      const logoBox = numCols === 1 ? 14 : numCols === 2 ? 12 : 10;
+      const rowGap = perCol > 12 ? "1.5px" : "2.5px";
+      const colHeadFs = numCols === 1 ? "5.5px" : "4.8px";
+
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", gap: numCols === 3 ? "4px" : "6px" }}>
+          {cols.map((col, ci) => (
+            <div key={ci} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", padding: "0 4px 2px", flexShrink: 0, fontSize: colHeadFs, fontWeight: 700, letterSpacing: "0.06em", color: t.headerText, textTransform: "uppercase" }}>
+                <span style={{ width: slotBadgeW, textAlign: "center" }}>SLOT</span>
+                {showLogos && <span style={{ width: `${logoBox + 5}px`, textAlign: "center" }}>LOGO</span>}
+                <span style={{ flex: 1, paddingLeft: "4px" }}>TEAM</span>
+              </div>
+
+              <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: rowGap }}>
+                {col.map((row, idx) => (
+                  <div
+                    key={row.id}
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      padding: "1px 4px",
+                      borderRadius: "4.5px",
+                      background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                      border: `1px solid ${t.rowBorder}`,
+                      gap: "4px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: slotBadgeW,
+                        height: "82%",
+                        minHeight: "11px",
+                        borderRadius: "3px",
+                        background: t.badgeBg,
+                        color: t.badgeText,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontFamily: condFont,
+                        fontSize: slotFs,
+                        fontWeight: 900,
+                        lineHeight: 1,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {String(row.slot).padStart(2, "0")}
+                    </span>
+
+                    {showLogos && (
+                      <span style={{ width: `${logoBox}px`, height: `${logoBox}px`, borderRadius: "2.5px", background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
+                        <TeamLogoImg logo={row.logo} fontSize={fs} sizePx={Math.max(8, logoBox - 2)} />
+                      </span>
+                    )}
+
+                    <span style={{ flex: 1, minWidth: 0, fontSize: fs, fontWeight: 700, color: t.cellText, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {getSlotTeamLabel(row)}
+                    </span>
+
+                    {tournament.splitEnabled && groupFilter === "all" && row.group && (
+                      <span style={{ fontSize: "5px", fontWeight: 800, color: t.accentColor, background: "rgba(255,255,255,0.08)", borderRadius: "2.5px", padding: "1px 3px", flexShrink: 0 }}>
+                        {row.group === "final" ? "F" : row.group}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    };
+
+    return (
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: cardAspect, background: t.bg }}>
+        <CardBgImage src={t.bgImage} />
+        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
+        <div className="relative z-10 h-full flex flex-col" style={{ padding: isWide ? "6px 10px" : "9px 10px 7px" }}>
+          {renderPosterHeader()}
+          {renderBody()}
+          {renderPosterFooter()}
+        </div>
+      </div>
+    );
+  };
+
+  const renderCard = (t: Theme) => {
+    if (t.layout === "poster") return renderPosterCard(t);
+
     const isLandscape = format === "landscape";
-    const sqAspect = "1/1";
+    const sqAspect = format === "poster" ? "4/5" : "1/1";
     const borderDecor = t.layout === "accent-bar" ? { borderLeft: `4px solid ${t.accentColor}` } : t.layout === "bold" ? { border: `2px solid ${t.accentColor}30` } : {};
     const ac = t.accentColor;
     const badgeLabel = tournament.splitEnabled && groupFilter !== "all" ? (groupFilter === "final" ? "Final" : `Group ${groupFilter}`) : "Slot List";
+    const content = isLandscape || showRoster ? renderSlotsLandscape(t) : renderSlotsSquare(t);
 
-    // ── BANNER layout ──
     if (t.layout === "banner") {
       return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: isLandscape ? "16/9" : sqAspect, scrollSnapAlign: "center", borderRadius: "16px", background: t.bg }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: isLandscape ? "16/9" : sqAspect, background: t.bg }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col">
@@ -318,7 +598,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
               <span style={{ fontSize: isLandscape ? "5.5px" : "7px", color: t.badgeText, fontWeight: 700, marginLeft: "6px", letterSpacing: "0.08em" }}>{badgeLabel}</span>
             </div>
             <div className="flex-1 px-1.5 py-1" style={{ overflow: "hidden", minHeight: 0 }}>
-              {isLandscape ? renderSlotsLandscape(t) : renderSlotsSquare(t)}
+              {content}
             </div>
             <div className="px-1.5 pb-1">{renderFooter(t)}</div>
           </div>
@@ -326,10 +606,9 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
       );
     }
 
-    // ── SPLIT layout ──
     if (t.layout === "split") {
       return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: isLandscape ? "16/9" : sqAspect, scrollSnapAlign: "center", borderRadius: "16px", background: t.bg }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: isLandscape ? "16/9" : sqAspect, background: t.bg }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full" style={{ display: "flex" }}>
@@ -338,10 +617,10 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
               <span style={{ writingMode: "vertical-rl", transform: "rotate(180deg)", color: t.titleColor, fontWeight: 900, fontSize: isLandscape ? "6.5px" : "9px", letterSpacing: "0.1em", flex: 1, display: "flex", alignItems: "center", justifyContent: "center", textTransform: "uppercase" }}>{tournament.name.slice(0, 16)}</span>
               <div style={{ width: "1px", height: "8px", background: ac, flexShrink: 0 }} />
             </div>
-            <div className="flex-1 flex flex-col" style={{ padding: isLandscape ? "4px 6px" : "8px 10px" }}>
+            <div className="flex-1 flex flex-col" style={{ padding: isLandscape ? "4px 6px" : "8px 10px", minWidth: 0 }}>
               <div style={{ fontSize: isLandscape ? "5.5px" : "7px", color: t.badgeText, marginBottom: "2px", flexShrink: 0 }}>{badgeLabel}</div>
               <div className="flex-1" style={{ overflow: "hidden", minHeight: 0 }}>
-                {isLandscape ? renderSlotsLandscape(t) : renderSlotsSquare(t)}
+                {content}
               </div>
               {renderFooter(t)}
             </div>
@@ -350,19 +629,18 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
       );
     }
 
-    // ── BOLD layout ──
     if (t.layout === "bold") {
       return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: isLandscape ? "16/9" : sqAspect, scrollSnapAlign: "center", borderRadius: "18px", border: `2px solid ${ac}40`, background: t.bg }}>
-          <CardBgImage src={t.bgImage} borderRadius="16px" />
-          {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "16px" }} />}
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: isLandscape ? "16/9" : sqAspect, border: `2px solid ${ac}40`, background: t.bg }}>
+          <CardBgImage src={t.bgImage} />
+          {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col" style={{ padding: isLandscape ? "4px 8px" : "10px 14px" }}>
             <div style={{ flexShrink: 0, textAlign: "center", marginBottom: isLandscape ? "2px" : "6px", borderBottom: `1px solid ${ac}50`, paddingBottom: "2px" }}>
               <span style={{ fontSize: isLandscape ? "11px" : "15px", fontWeight: 900, color: t.titleColor, textShadow: t.titleShadow, letterSpacing: "0.06em" }}>{tournament.name}</span>
               <span style={{ fontSize: isLandscape ? "5.5px" : "7px", color: ac, display: "block", fontWeight: 700, letterSpacing: "0.08em" }}>{badgeLabel}</span>
             </div>
             <div className="flex-1" style={{ overflow: "hidden", minHeight: 0 }}>
-              {isLandscape ? renderSlotsLandscape(t) : renderSlotsSquare(t)}
+              {content}
             </div>
             {renderFooter(t)}
           </div>
@@ -370,10 +648,9 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
       );
     }
 
-    // ── MINIMAL layout ──
     if (t.layout === "minimal") {
       return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: isLandscape ? "16/9" : sqAspect, scrollSnapAlign: "center", borderRadius: "16px", background: t.bg }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: isLandscape ? "16/9" : sqAspect, background: t.bg }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col" style={{ padding: isLandscape ? "5px 8px" : "12px 14px" }}>
@@ -383,7 +660,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
               <span style={{ fontSize: isLandscape ? "5.5px" : "7px", color: t.legendText }}>{badgeLabel}</span>
             </div>
             <div className="flex-1" style={{ overflow: "hidden", minHeight: 0 }}>
-              {isLandscape ? renderSlotsLandscape(t) : renderSlotsSquare(t)}
+              {content}
             </div>
             {renderFooter(t)}
           </div>
@@ -391,10 +668,9 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
       );
     }
 
-    // ── ACCENT-BAR layout ──
     if (t.layout === "accent-bar") {
       return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: isLandscape ? "16/9" : sqAspect, scrollSnapAlign: "center", borderRadius: "16px", borderLeft: `4px solid ${ac}`, background: t.bg }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: isLandscape ? "16/9" : sqAspect, borderLeft: `4px solid ${ac}`, background: t.bg }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="absolute inset-0" style={{ background: `linear-gradient(90deg,${ac}18 0%,transparent 50%)` }} />
@@ -404,7 +680,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
               <span style={{ display: "block", fontSize: isLandscape ? "5.5px" : "7px", color: t.badgeText, marginTop: "1px" }}>{badgeLabel}</span>
             </div>
             <div className="flex-1" style={{ overflow: "hidden", minHeight: 0 }}>
-              {isLandscape ? renderSlotsLandscape(t) : renderSlotsSquare(t)}
+              {content}
             </div>
             {renderFooter(t)}
           </div>
@@ -412,10 +688,9 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
       );
     }
 
-    // ── COMPACT layout ──
     if (t.layout === "compact") {
       return (
-        <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: isLandscape ? "16/9" : sqAspect, scrollSnapAlign: "center", borderRadius: "10px", border: `1px solid ${ac}25`, background: t.bg }}>
+        <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: isLandscape ? "16/9" : sqAspect, border: `1px solid ${ac}25`, background: t.bg }}>
           <CardBgImage src={t.bgImage} />
           {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
           <div className="relative z-10 h-full flex flex-col" style={{ padding: isLandscape ? "4px 6px" : "8px 10px" }}>
@@ -427,7 +702,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
               <span style={{ color: ac, fontSize: isLandscape ? "8.5px" : "11px", fontWeight: 900, border: `1px solid ${ac}50`, padding: "0.5px 4px", borderRadius: "3px" }}>{slotAssignments.length}</span>
             </div>
             <div className="flex-1" style={{ overflow: "hidden", minHeight: 0 }}>
-              {isLandscape ? renderSlotsLandscape(t) : renderSlotsSquare(t)}
+              {content}
             </div>
             {renderFooter(t)}
           </div>
@@ -435,18 +710,17 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
       );
     }
 
-    // ── DEFAULT layout ──
     return (
-      <div key={t.id} ref={cardIdx === activeIdx ? cardRef : undefined} className="shrink-0 relative overflow-hidden" style={{ width: "calc(100vw - 48px)", aspectRatio: isLandscape ? "16/9" : sqAspect, scrollSnapAlign: "center", borderRadius: "16px", background: t.bg, ...borderDecor }}>
-        <CardBgImage src={t.bgImage} borderRadius="16px" />
-        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay, borderRadius: "16px" }} />}
+      <div className="relative overflow-hidden" style={{ width: "100%", aspectRatio: isLandscape ? "16/9" : sqAspect, background: t.bg, ...borderDecor }}>
+        <CardBgImage src={t.bgImage} />
+        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
         <div className="relative z-10 h-full flex flex-col" style={{ padding: isLandscape ? "5px 8px" : "10px 12px" }}>
           <div className="flex items-center justify-between" style={{ marginBottom: isLandscape ? "3px" : "6px", flexShrink: 0 }}>
             <span style={{ fontSize: isLandscape ? "10.5px" : "14px", fontWeight: 900, color: t.titleColor, textShadow: t.titleShadow }}>{tournament.name}</span>
             <span style={{ fontSize: isLandscape ? "6px" : "8px", fontWeight: 700, color: t.badgeText, background: t.badgeBg, border: `1px solid ${t.badgeBorder}`, borderRadius: "3px", padding: "0.5px 4px", flexShrink: 0 }}>{badgeLabel}</span>
           </div>
           <div className="flex-1" style={{ overflow: "hidden", minHeight: 0 }}>
-            {isLandscape ? renderSlotsLandscape(t) : renderSlotsSquare(t)}
+            {content}
           </div>
           {renderFooter(t)}
         </div>
@@ -454,139 +728,95 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
     );
   };
 
-  // Editor mode
-  if (editingIdx !== null) {
-    return (
-      <TemplateEditor
-        renderCard={renderCard}
-        themeIdx={editingIdx}
-        onBack={() => setEditingIdx(null)}
-        exportFileName={`${tournament.name || "slots"}-list`}
-        format={format}
-        onFormatChange={setFormat}
-        showLogos={showLogos}
-        onToggleLogos={toggleShowLogos}
-        nameMode={nameMode}
-        onNameModeChange={setNameMode}
-      />
-    );
-  }
-
   return (
-    <div className="fixed inset-0 z-[55] flex flex-col" style={{ background: "#0a0a0a" }}>
-      {/* Header bar */}
-      <div className="shrink-0 flex items-center justify-between px-4 pt-4 pb-2">
-        <button
-          onClick={onClose}
-          className="text-white/70 hover:text-white bg-white/5 border border-white/10 p-2 rounded-xl transition-all"
-        >
-          <X className="h-5 w-5" />
-        </button>
+    <PosterModalShell
+      title="Slot list"
+      onClose={onClose}
+      headerRight={
+        tournament.splitEnabled ? (
+          <GroupFilterDropdown
+            value={groupFilter}
+            onChange={setGroupFilter}
+            groupCount={tournament.groupCount ?? 2}
+            showFinal={tournament.teams.some((t) => t.group === "final")}
+          />
+        ) : undefined
+      }
+      format={format}
+      onFormatChange={setFormat}
+      nameMode={nameMode}
+      onNameModeChange={setNameMode}
+      showLogos={showLogos}
+      onToggleLogos={toggleShowLogos}
+      posterMeta={posterMeta}
+      onPosterMetaChange={setPosterMeta}
+      modeLabel={showRoster ? "Full roster" : "Slot list"}
+      modeOptions={[
+        { key: "slots", label: "Slot list" },
+        { key: "roster", label: "Full roster" },
+      ]}
+      modeValue={showRoster ? "roster" : "slots"}
+      onModeChange={(k) => setShowRoster(k === "roster")}
+      moreExtras={
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setShowRoster((v) => !v)}
+            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-semibold transition-colors ${
+              showRoster
+                ? "bg-[#2a2138] border-[#c084fc]/45 text-[#e9d5ff]"
+                : "bg-white/[0.04] border-white/10 text-white/75"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Users className="h-3.5 w-3.5" />
+              Show Full Player Roster
+            </span>
+            {showRoster && <Check className="h-3.5 w-3.5" />}
+          </button>
 
-        <div className="flex items-center gap-2">
-          <p className="text-xs font-bold tracking-widest text-white/30">SLOT LIST</p>
-          {tournament.splitEnabled && (
-            <GroupFilterDropdown
-              value={groupFilter}
-              onChange={setGroupFilter}
-              groupCount={tournament.groupCount ?? 2}
-              showFinal={tournament.teams.some(t => t.group === "final")}
-            />
-          )}
-        </div>
-
-        <ExportPopover
-          onEdit={() => setEditingIdx(activeIdx)}
-          onShare={() => capture(false)}
-          onDownload={() => capture(true)}
-          format={format}
-          onFormatChange={setFormat}
-          nameMode={nameMode}
-          onNameModeChange={setNameMode}
-        >
-          {/* Logos + Roster toggles on one row */}
-          <div className={`grid ${format === "landscape" ? "grid-cols-2" : "grid-cols-1"} gap-1`}>
-            <button
-              type="button"
-              onClick={toggleShowLogos}
-              aria-pressed={showLogos}
-              className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-colors active:scale-95"
-              style={{
-                background: showLogos ? "rgba(245,158,11,0.14)" : "rgba(255,255,255,0.04)",
-                color: showLogos ? "#fbbf24" : "rgba(255,255,255,0.65)",
-              }}
-            >
-              <ImageIcon className="h-3 w-3 shrink-0" />
-              <span>Logos</span>
-              {showLogos && <Check className="h-2.5 w-2.5 shrink-0" strokeWidth={3} />}
-            </button>
-
-            {format === "landscape" && (
-              <button
-                type="button"
-                onClick={() => setShowRoster(v => !v)}
-                aria-pressed={showRoster}
-                className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-colors active:scale-95"
-                style={{
-                  background: showRoster ? "rgba(245,158,11,0.14)" : "rgba(255,255,255,0.04)",
-                  color: showRoster ? "#fbbf24" : "rgba(255,255,255,0.65)",
-                }}
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
-                  <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-                </svg>
-                <span>Roster</span>
-                {showRoster && <Check className="h-2.5 w-2.5 shrink-0" strokeWidth={3} />}
-              </button>
-            )}
-          </div>
-
-          {/* Start slot */}
-          <div className="flex items-center justify-between px-2 py-1 rounded-xl bg-white/[0.04]">
-            <span className="text-[11px] font-semibold text-white/70">Start</span>
-            <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10">
+            <span className="text-xs font-semibold text-white/80">Start Slot Number</span>
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
-                  const cur = parseInt(startSlotStr) || 1;
-                  const next = Math.max(1, cur - 1);
-                  setStartSlotStr(String(next));
+                  const cur = parseInt(startSlotStr, 10) || 1;
+                  setStartSlotStr(String(Math.max(1, cur - 1)));
                 }}
-                className="w-5 h-5 rounded-md bg-white/10 hover:bg-white/20 active:scale-95 text-white text-xs font-bold flex items-center justify-center transition-all cursor-pointer"
+                className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-white text-sm font-bold flex items-center justify-center"
               >
                 -
               </button>
               <input
                 type="number"
                 value={startSlotStr}
-                onChange={e => setStartSlotStr(e.target.value)}
+                onChange={(e) => setStartSlotStr(e.target.value)}
                 onBlur={() => {
-                  const num = parseInt(startSlotStr);
+                  const num = parseInt(startSlotStr, 10);
                   if (!num || num < 1) setStartSlotStr("1");
                   else setStartSlotStr(String(num));
                 }}
-                className="w-8 bg-white/10 border border-white/15 rounded-md text-[11px] font-bold text-white text-center focus:outline-none focus:border-amber-500/50 py-0.5"
+                className="w-10 bg-white/10 border border-white/15 rounded-lg text-xs font-bold text-white text-center focus:outline-none focus:border-[#c084fc]/60 py-1"
                 min={1}
               />
               <button
                 type="button"
                 onClick={() => {
-                  const cur = parseInt(startSlotStr) || 1;
-                  const next = cur + 1;
-                  setStartSlotStr(String(next));
+                  const cur = parseInt(startSlotStr, 10) || 1;
+                  setStartSlotStr(String(cur + 1));
                 }}
-                className="w-5 h-5 rounded-md bg-white/10 hover:bg-white/20 active:scale-95 text-white text-xs font-bold flex items-center justify-center transition-all cursor-pointer"
+                className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-white text-sm font-bold flex items-center justify-center"
               >
                 +
               </button>
             </div>
           </div>
-        </ExportPopover>
-      </div>
-
-      {/* Centered preview carousel */}
-      <ThemeCarousel renderCard={renderCard} initialIndex={activeIdx} onActiveIndexChange={handleActiveIndexChange} />
-    </div>
+        </div>
+      }
+      exportFileName={`${tournament.name || "slots"}-${showRoster ? "roster" : "list"}.png`}
+      shareTitle={tournament.name || "Slot List"}
+      renderCard={(theme) => renderCard(theme)}
+    />
   );
 }
