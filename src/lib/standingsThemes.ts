@@ -4,7 +4,7 @@ export interface StandingsTheme {
   id: string;
   name: string;
   layout: ThemeLayout;
-  posterVariant?: "frost" | "oni" | "volt" | "glacier";
+  posterVariant?: "frost" | "oni" | "volt" | "glacier" | "bolt";
   // Background
   bg: string;           // CSS background (gradient or solid)
   bgImage?: string;     // optional background-image url
@@ -179,6 +179,40 @@ const themes: StandingsTheme[] = [
     footerAccent: "#bae6fd",
     legendText: "#0e3044",
     previewColors: ["#e2f1fc", "#0c2d3e"],
+  },
+  // Poster 5. Crimson Bolt (Esports Poster matching PointCalc crimson lightning & torn-paper yellow theme)
+  {
+    id: "crimson-bolt",
+    name: "Crimson Bolt",
+    layout: "poster",
+    posterVariant: "bolt",
+    bg: "#120305",
+    bgImage: "/images/bg_crimson_bolt.jpg",
+    overlay: "linear-gradient(180deg,rgba(24,4,8,0.28) 0%,rgba(12,2,4,0.12) 48%,rgba(16,3,5,0.42) 100%)",
+    titleColor: "#ffffff",
+    titleShadow: "0 2px 12px rgba(0,0,0,0.7)",
+    badgeBg: "#facc15",
+    badgeBorder: "#eab308",
+    badgeText: "#111111",
+    tableBg: "rgba(18,16,18,0.92)",
+    tableBorder: "rgba(217,119,6,0.72)",
+    headerBg: "transparent",
+    headerBorder: "transparent",
+    headerText: "rgba(255,255,255,0.88)",
+    rowEven: "#ffffff",
+    rowOdd: "#f8fafc",
+    rowBorder: "rgba(17,24,39,0.22)",
+    cellText: "#111827",
+    rank1: "#111827",
+    rank2: "#111827",
+    rank3: "#111827",
+    rankDefault: "#ffffff",
+    rankDefaultText: "#111827",
+    accentColor: "#b91c1c",
+    footerText: "#111111",
+    footerAccent: "#eab308",
+    legendText: "#fde047",
+    previewColors: ["#991b1b", "#facc15"],
   },
   // 1. Default Violet (current)
   {
