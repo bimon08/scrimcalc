@@ -1,17 +1,19 @@
 "use client";
-import { useState, useRef, useEffect, ReactNode } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import standingsThemes from "@/lib/standingsThemes";
 
 type Theme = typeof standingsThemes[0];
+type CarouselFormat = "poster" | "square" | "landscape";
 
 interface Props {
   themes?: Theme[];
-  renderCard: (theme: Theme, index: number, isActive: boolean) => ReactNode;
+  renderCard: (theme: Theme, index: number, isActive: boolean, cardWidthPx?: number) => ReactNode;
   activeRef?: React.RefObject<HTMLDivElement | null>;
   align?: "center" | "start";
   initialIndex?: number;
   peek?: boolean;
+  format?: CarouselFormat;
   cardWidth?: string;
   showDots?: boolean;
   onActiveIndexChange?: (index: number) => void;
@@ -23,6 +25,7 @@ export default function ThemeCarousel({
   align = "center",
   initialIndex = 0,
   peek = false,
+  format = "poster",
   cardWidth,
   showDots = true,
   onActiveIndexChange,
@@ -33,10 +36,14 @@ export default function ThemeCarousel({
   );
   const idx = Math.max(0, Math.min(rawIdx, maxIdx));
 
-  // Track touch start to detect intentional left/right swipe vs. vertical scroll
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [cardNaturalH, setCardNaturalH] = useState(0);
+
+  // Track touch start to detect intentional left/right swipe
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
   const stripRef = useRef<HTMLDivElement>(null);
+  const activeCardContentRef = useRef<HTMLDivElement>(null);
   const idxRef = useRef(idx);
   idxRef.current = idx;
   const maxIdxRef = useRef(maxIdx);
@@ -58,7 +65,38 @@ export default function ThemeCarousel({
     }
   }, [rawIdx, idx]);
 
-  // Handle horizontal swipe on the strip itself (not vertical scroll inside cards)
+  // Measure carousel viewport width & height for preview-only auto-fit scaling
+  useLayoutEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [themes.length]);
+
+  // Measure active card's natural unscaled height via offsetHeight (pre-transform)
+  useLayoutEffect(() => {
+    const node = activeCardContentRef.current;
+    if (!node) return;
+    const measure = () => {
+      const h = node.offsetHeight;
+      if (h > 0) setCardNaturalH((prev) => (prev === h ? prev : h));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [idx, themes.length, format, viewportSize.w]);
+
+  // Handle horizontal swipe on the strip itself
   useEffect(() => {
     const strip = stripRef.current;
     if (!strip) return;
@@ -111,10 +149,36 @@ export default function ThemeCarousel({
   }
 
   const currentTheme = themes[idx];
-  const stepGap = peek ? "12px" : "16px";
-  const resolvedCardW = cardWidth || (peek ? "min(300px, 74vw, 37dvh)" : "calc(100vw - 48px)");
-  const leftOffset = peek ? "24px" : "24px";
-  const translateX = `calc(${leftOffset} - ${idx} * (${resolvedCardW} + ${stepGap}))`;
+  const hasMeasure = viewportSize.w > 0 && viewportSize.h > 0;
+  const baseW = hasMeasure
+    ? peek
+      ? format === "poster"
+        ? Math.max(220, Math.min(300, Math.round(viewportSize.w * 0.74)))
+        : format === "square"
+          ? Math.max(220, Math.min(320, Math.round(viewportSize.w * 0.76)))
+          : Math.max(240, Math.min(370, Math.round(viewportSize.w * 0.82)))
+      : Math.max(240, viewportSize.w - 48)
+    : 0;
+
+  const availableH = Math.max(120, viewportSize.h - 10);
+  const previewScale =
+    peek && hasMeasure && cardNaturalH > availableH
+      ? Math.max(0.42, availableH / cardNaturalH)
+      : 1;
+
+  const gapPx = peek ? 12 : 16;
+  const visualW = hasMeasure ? Math.round(baseW * previewScale) : 0;
+  const visualH = hasMeasure && cardNaturalH > 0 ? Math.round(cardNaturalH * previewScale) : 0;
+  const leftOffsetPx = hasMeasure
+    ? themes.length === 1
+      ? Math.max(12, Math.round((viewportSize.w - visualW) / 2))
+      : 24
+    : 24;
+
+  const fallbackW = cardWidth || (peek ? "min(300px, 74vw, 35dvh)" : "calc(100vw - 48px)");
+  const translateX = hasMeasure
+    ? `${leftOffsetPx - idx * (visualW + gapPx)}px`
+    : `calc(24px - ${idx} * (${fallbackW} + ${gapPx}px))`;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
@@ -142,12 +206,15 @@ export default function ThemeCarousel({
         </button>
       )}
 
-      {/* Cards strip — transform-based horizontally, scrollable vertically for 15+ team posters */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar py-1 flex flex-col" ref={stripRef}>
+      {/* Cards strip — transform-based horizontally, preview auto-scales to fit vertically without scroll */}
+      <div
+        className={`flex-1 min-h-0 overflow-hidden py-1 flex ${align === "start" ? "items-start" : "items-center"}`}
+        ref={stripRef}
+      >
         <div
-          className={`flex items-start will-change-transform ${align === "start" ? "" : "my-auto"}`}
+          className="flex items-center will-change-transform"
           style={{
-            gap: stepGap,
+            gap: `${gapPx}px`,
             transform: `translateX(${translateX})`,
             transition: "transform 0.36s cubic-bezier(0.25, 0.8, 0.25, 1)",
           }}
@@ -157,14 +224,25 @@ export default function ThemeCarousel({
             return (
               <div
                 key={t.id}
-                className="shrink-0 transition-opacity duration-200"
+                className="shrink-0 transition-opacity duration-200 relative"
                 style={{
-                  width: resolvedCardW,
+                  width: hasMeasure ? `${visualW}px` : fallbackW,
+                  height: peek && visualH > 0 ? `${visualH}px` : undefined,
                   opacity: peek && !isActive ? 0.86 : 1,
                 }}
                 onClick={peek && !isActive ? () => goTo(i) : undefined}
               >
-                {renderCard(t, i, isActive)}
+                <div
+                  ref={isActive ? activeCardContentRef : undefined}
+                  data-preview-scale={previewScale < 1 ? "1" : undefined}
+                  style={{
+                    width: hasMeasure ? `${baseW}px` : "100%",
+                    transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
+                    transformOrigin: "top left",
+                  }}
+                >
+                  {renderCard(t, i, isActive, hasMeasure ? baseW : undefined)}
+                </div>
               </div>
             );
           })}

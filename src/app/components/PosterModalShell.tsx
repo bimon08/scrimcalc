@@ -194,10 +194,10 @@ export default function PosterModalShell({
   const [selectedLogoId, setSelectedLogoId] = useState<string | null>(null);
 
   const dragRef = useRef<{
-    logoId: string; startX: number; startY: number; logoStartX: number; logoStartY: number;
+    logoId: string; startX: number; startY: number; logoStartX: number; logoStartY: number; scale: number;
   } | null>(null);
   const resizeRef = useRef<{
-    logoId: string; startX: number; startY: number; startW: number; startH: number;
+    logoId: string; startX: number; startY: number; startW: number; startH: number; scale: number;
   } | null>(null);
 
   // Theme filtering: when searching, search all themes; otherwise filter by active radio tab
@@ -268,9 +268,14 @@ export default function PosterModalShell({
     const prevSelected = selectedLogoId;
     setSelectedLogoId(null);
 
+    const scaledParents: Array<{ node: HTMLElement; transform: string }> = [];
     const scrolledParents: Array<{ node: HTMLElement; top: number }> = [];
     let parent = el.parentElement;
     while (parent) {
+      if (parent.dataset.previewScale === "1") {
+        scaledParents.push({ node: parent, transform: parent.style.transform });
+        parent.style.transform = "none";
+      }
       if (parent.scrollTop > 0) {
         scrolledParents.push({ node: parent, top: parent.scrollTop });
         parent.scrollTop = 0;
@@ -287,6 +292,9 @@ export default function PosterModalShell({
         download,
       });
     } finally {
+      for (const item of scaledParents) {
+        item.node.style.transform = item.transform;
+      }
       for (const item of scrolledParents) {
         item.node.scrollTop = item.top;
       }
@@ -326,6 +334,13 @@ export default function PosterModalShell({
     e.target.value = "";
   }, []);
 
+  const getActivePreviewScale = () => {
+    const cap = captureRef.current;
+    if (!cap || cap.offsetWidth <= 0) return 1;
+    const s = cap.getBoundingClientRect().width / cap.offsetWidth;
+    return s > 0.1 ? s : 1;
+  };
+
   const handleLogoPointerDown = useCallback((e: React.PointerEvent, logoId: string) => {
     e.preventDefault();
     e.stopPropagation();
@@ -338,6 +353,7 @@ export default function PosterModalShell({
       startY: e.clientY,
       logoStartX: logo.x,
       logoStartY: logo.y,
+      scale: getActivePreviewScale(),
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }, [logos]);
@@ -353,6 +369,7 @@ export default function PosterModalShell({
       startY: e.clientY,
       startW: logo.width,
       startH: logo.height,
+      scale: getActivePreviewScale(),
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }, [logos]);
@@ -364,7 +381,11 @@ export default function PosterModalShell({
       setLogos((p) =>
         p.map((l) =>
           l.id === d.logoId
-            ? { ...l, x: d.logoStartX + (e.clientX - d.startX), y: d.logoStartY + (e.clientY - d.startY) }
+            ? {
+                ...l,
+                x: d.logoStartX + (e.clientX - d.startX) / d.scale,
+                y: d.logoStartY + (e.clientY - d.startY) / d.scale,
+              }
             : l
         )
       );
@@ -373,7 +394,11 @@ export default function PosterModalShell({
       setLogos((p) =>
         p.map((l) =>
           l.id === r.logoId
-            ? { ...l, width: Math.max(20, r.startW + (e.clientX - r.startX)), height: Math.max(20, r.startH + (e.clientY - r.startY)) }
+            ? {
+                ...l,
+                width: Math.max(20, r.startW + (e.clientX - r.startX) / r.scale),
+                height: Math.max(20, r.startH + (e.clientY - r.startY) / r.scale),
+              }
             : l
         )
       );
@@ -394,9 +419,10 @@ export default function PosterModalShell({
     setLogos((p) => p.map((l) => (l.id === id ? { ...l, shape } : l)));
   }, []);
 
-  const renderCarouselCard = (theme: StandingsTheme, idx: number, isActive: boolean) => {
+  const renderCarouselCard = (theme: StandingsTheme, idx: number, isActive: boolean, cardWidthPx?: number) => {
     const effectiveTheme = customBgImage ? { ...theme, bgImage: customBgImage } : theme;
     const activeWrap = idx === safeActiveIdx && isActive;
+    const resolvedWidth = cardWidthPx ? `${cardWidthPx}px` : cardWidth;
 
     return (
       <div
@@ -406,7 +432,7 @@ export default function PosterModalShell({
           if (showModeMenu) setShowModeMenu(false);
         }}
         style={{
-          width: cardWidth,
+          width: resolvedWidth,
           position: "relative",
           borderRadius: hasBgPadding ? "12px" : "16px",
           overflow: "hidden",
@@ -649,6 +675,7 @@ export default function PosterModalShell({
           renderCard={renderCarouselCard}
           initialIndex={safeActiveIdx}
           peek
+          format={format}
           cardWidth={cardWidth}
           showDots={false}
           onActiveIndexChange={setActiveIdx}
