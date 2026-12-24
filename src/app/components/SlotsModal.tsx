@@ -271,7 +271,358 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
 
   // ── Card Renderer ───────────────────────────────────────────────────────
 
+  const renderOniPosterCard = (t: Theme) => {
+    const isWide = format === "landscape";
+    const condFont = "'Barlow Condensed', 'Inter', sans-serif";
+    const pillLabel = showRoster ? "TEAM ROSTER" : "SLOT LIST";
+    const subTagline = showRoster ? "FULL PLAYER LINEUP" : "OFFICIAL SLOT LIST";
+    const groupText =
+      tournament.splitEnabled && groupFilter !== "all"
+        ? groupFilter === "final"
+          ? "FINAL"
+          : `GROUP ${groupFilter}`
+        : "";
+    const headerTitle = (tournament.name || "SCRIMS").toUpperCase();
+    const titleSize = isWide
+      ? headerTitle.length > 20 ? "13px" : "16px"
+      : headerTitle.length > 20 ? "14px" : headerTitle.length > 13 ? "16px" : "18px";
+
+    const perColEst = showRoster ? slotAssignments.length : Math.ceil(slotAssignments.length / 2);
+    const cardAspect = (() => {
+      if (isWide) return "16/9";
+      if (format === "square") return "1/1";
+      if (perColEst <= 11) return "4/5";
+      const heightRatio = Math.min(1.9, 1.25 + (perColEst - 11) * 0.08);
+      return `4/${(4 * heightRatio).toFixed(2)}`;
+    })();
+
+    const renderOniHeader = () => (
+      <div style={{ flexShrink: 0, marginBottom: isWide ? "3px" : "5px" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", minHeight: "12px", marginBottom: "1px" }}>
+          <span style={{ fontSize: "5.8px", fontWeight: 600, color: "rgba(255,255,255,0.88)", minWidth: "44px" }}>
+            {posterMeta.weekDay.trim()}
+          </span>
+          <div style={{ textAlign: "center", flex: 1, padding: "0 4px" }}>
+            {posterMeta.organiser.trim() && (
+              <>
+                <div style={{ fontSize: "7.5px", fontWeight: 800, color: "#facc15", lineHeight: 1.05 }}>
+                  {posterMeta.organiser.trim()}
+                </div>
+                <div style={{ fontSize: "4px", fontWeight: 700, letterSpacing: "0.28em", color: "rgba(255,255,255,0.78)", marginTop: "1px" }}>
+                  PRESENTS
+                </div>
+              </>
+            )}
+          </div>
+          <div style={{ minWidth: "44px", display: "flex", justifyContent: "flex-end" }}>
+            {groupText && (
+              <span style={{ fontSize: "5.5px", fontWeight: 900, color: t.badgeText, background: t.badgeBg, borderRadius: "3px", padding: "1px 4px", letterSpacing: "0.06em" }}>
+                {groupText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div style={{ textAlign: "center" }}>
+          <div
+            style={{
+              fontSize: titleSize,
+              fontWeight: 900,
+              color: "#ffffff",
+              letterSpacing: "0.06em",
+              lineHeight: 1.04,
+              textShadow: t.titleShadow,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {headerTitle}
+          </div>
+          <div
+            style={{
+              fontSize: isWide ? "8px" : "9.5px",
+              fontWeight: 900,
+              color: "#fde047",
+              letterSpacing: "0.1em",
+              lineHeight: 1.1,
+              marginTop: "1px",
+            }}
+          >
+            SCRIMS
+          </div>
+          <div
+            style={{
+              fontSize: "4.6px",
+              fontWeight: 700,
+              letterSpacing: "0.24em",
+              color: "rgba(255,228,230,0.74)",
+              marginTop: "2px",
+            }}
+          >
+            {subTagline}
+          </div>
+        </div>
+      </div>
+    );
+
+    const renderOniFooter = () => (
+      <div style={{ flexShrink: 0, marginTop: isWide ? "3px" : "6px", display: "flex", flexDirection: "column", alignItems: "center", gap: "3px" }}>
+        <div style={{ fontSize: "5px", fontWeight: 700, letterSpacing: "0.24em", color: "rgba(255,255,255,0.9)", textAlign: "center" }}>
+          BATTLE . SURVIVE . CONQUER!
+        </div>
+        <div style={{ width: "56%", height: "1.5px", background: "linear-gradient(90deg, transparent, #facc15, transparent)" }} />
+        <div style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: "10px" }}>
+          <span style={{ width: "44px", fontSize: "5px", fontWeight: 700, color: "rgba(255,228,230,0.8)" }}>
+            {showRoster ? `${totalPlayers} Players` : ""}
+          </span>
+          {posterMeta.gameLabel.trim() ? (
+            <span
+              style={{
+                fontFamily: condFont,
+                fontSize: "7px",
+                fontWeight: 900,
+                letterSpacing: "0.06em",
+                color: "#ffffff",
+                textTransform: "uppercase",
+                lineHeight: 1,
+                textAlign: "center",
+              }}
+            >
+              {posterMeta.gameLabel.trim()}
+            </span>
+          ) : <span />}
+          <span style={{ width: "44px", textAlign: "right", fontSize: "5.5px", fontWeight: 700, letterSpacing: "0.06em", color: t.footerText }}>
+            {APP_NAME}
+          </span>
+        </div>
+      </div>
+    );
+
+    const renderOniPanel = () => {
+      if (slotAssignments.length === 0) {
+        return (
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+            <span style={{ fontSize: "24px" }}>🎯</span>
+            <p style={{ color: "#ffffff", fontWeight: 700, fontSize: "10px" }}>No teams registered</p>
+          </div>
+        );
+      }
+
+      if (showRoster) {
+        const playerSlots = Math.max(1, maxPlayers);
+        const total = slotAssignments.length;
+        const rFs = total > 16 ? "4.8px" : total > 12 ? "5.4px" : "6.2px";
+        const slotW = total > 14 ? "13px" : "15px";
+        const teamW = isWide ? "64px" : "52px";
+
+        return (
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", alignItems: "center", padding: "0 3px 2px", flexShrink: 0, fontSize: "4.6px", fontWeight: 800, letterSpacing: "0.04em", color: t.headerText, textTransform: "uppercase" }}>
+              <span style={{ width: slotW, textAlign: "center" }}>SLOT</span>
+              <span style={{ width: teamW, paddingLeft: "3px" }}>TEAM</span>
+              {Array.from({ length: playerSlots }, (_, i) => (
+                <span key={i} style={{ flex: 1, textAlign: "center" }}>P{i + 1}</span>
+              ))}
+            </div>
+            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: "1.5px" }}>
+              {slotAssignments.map((row, idx) => {
+                const players = (row.players ?? []).slice(0, playerSlots);
+                const padded = [...players, ...Array(playerSlots - players.length).fill("")];
+                return (
+                  <div
+                    key={row.id}
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      padding: "1px 3px 1px 1.5px",
+                      borderRadius: "3.5px",
+                      background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                      border: `1px solid ${t.rowBorder}`,
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: slotW,
+                        height: "84%",
+                        minHeight: "9px",
+                        borderRadius: "2.5px",
+                        background: t.badgeBg,
+                        color: t.badgeText,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontFamily: condFont,
+                        fontSize: "6.5px",
+                        fontWeight: 900,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {String(row.slot).padStart(2, "0")}
+                    </span>
+                    <span style={{ width: teamW, paddingLeft: "3px", fontSize: rFs, fontWeight: 700, color: "#ffffff", display: "flex", alignItems: "center", gap: "2px", minWidth: 0 }}>
+                      {showLogos && (
+                        <span style={{ width: "9px", height: "9px", borderRadius: "2px", background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
+                          <TeamLogoImg logo={row.logo} fontSize={rFs} sizePx={7} />
+                        </span>
+                      )}
+                      <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {getSlotTeamLabel(row)}
+                      </span>
+                    </span>
+                    {padded.map((p, pi) => (
+                      <span key={pi} style={{ flex: 1, minWidth: 0, textAlign: "center", fontSize: rFs, fontWeight: 600, color: p ? "#ffffff" : "rgba(255,255,255,0.3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 1px" }}>
+                        {p || "—"}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+
+      const numCols = isWide && slotAssignments.length > 18 ? 3 : 2;
+      const perCol = Math.ceil(slotAssignments.length / numCols);
+      const cols: typeof slotAssignments[] = [];
+      for (let c = 0; c < numCols; c++) {
+        const s = slotAssignments.slice(c * perCol, (c + 1) * perCol);
+        if (s.length > 0) cols.push(s);
+      }
+      const fs = numCols === 3 ? "5.4px" : perCol > 11 ? "5.8px" : "6.6px";
+      const slotW = numCols === 3 ? "13px" : "15px";
+      const logoPx = numCols === 3 ? 9 : 11;
+
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", gap: "4px" }}>
+          {cols.map((col, ci) => (
+            <div key={ci} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", padding: "0 3px 2px", flexShrink: 0, fontSize: "4.6px", fontWeight: 800, letterSpacing: "0.04em", color: t.headerText, textTransform: "uppercase" }}>
+                <span style={{ width: slotW, textAlign: "center" }}>SLOT</span>
+                {showLogos && <span style={{ width: `${logoPx + 4}px` }} />}
+                <span style={{ flex: 1, paddingLeft: "3px" }}>TEAMNAME</span>
+              </div>
+              <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: perCol > 10 ? "1.5px" : "2.5px" }}>
+                {col.map((row, idx) => (
+                  <div
+                    key={row.id}
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      padding: "1px 3px 1px 1.5px",
+                      borderRadius: "3.5px",
+                      background: idx % 2 === 0 ? t.rowEven : t.rowOdd,
+                      border: `1px solid ${t.rowBorder}`,
+                      gap: "3px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: slotW,
+                        height: "84%",
+                        minHeight: "10px",
+                        borderRadius: "2.5px",
+                        background: t.badgeBg,
+                        color: t.badgeText,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontFamily: condFont,
+                        fontSize: numCols === 3 ? "6.8px" : "7.8px",
+                        fontWeight: 900,
+                        lineHeight: 1,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {String(row.slot).padStart(2, "0")}
+                    </span>
+
+                    {showLogos && (
+                      <span style={{ width: `${logoPx}px`, height: `${logoPx}px`, borderRadius: "2px", background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
+                        <TeamLogoImg logo={row.logo} fontSize={fs} sizePx={Math.max(7, logoPx - 2)} />
+                      </span>
+                    )}
+
+                    <span style={{ flex: 1, minWidth: 0, fontSize: fs, fontWeight: 700, color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {getSlotTeamLabel(row)}
+                    </span>
+
+                    {tournament.splitEnabled && groupFilter === "all" && row.group && (
+                      <span style={{ fontSize: "4.6px", fontWeight: 800, color: "#fde047", background: "rgba(255,255,255,0.08)", borderRadius: "2px", padding: "1px 2.5px", flexShrink: 0 }}>
+                        {row.group === "final" ? "F" : row.group}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    };
+
+    return (
+      <div
+        className="relative overflow-hidden"
+        style={{
+          width: "100%",
+          aspectRatio: cardAspect,
+          background: t.bg,
+          borderLeft: "4px solid #fb144e",
+          borderRight: "4px solid #fb144e",
+        }}
+      >
+        <CardBgImage src={t.bgImage} />
+        {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
+        <div className="relative z-10 h-full flex flex-col" style={{ padding: isWide ? "6px 8px" : "8px 7px 6px" }}>
+          {renderOniHeader()}
+
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", justifyContent: "center", marginBottom: "-5px", position: "relative", zIndex: 2, flexShrink: 0 }}>
+              <span
+                style={{
+                  background: "linear-gradient(180deg, #fde047 0%, #eab308 100%)",
+                  color: "#1a0a06",
+                  borderRadius: "4px",
+                  padding: "2px 12px",
+                  fontSize: "6px",
+                  fontWeight: 900,
+                  letterSpacing: "0.1em",
+                  boxShadow: "0 2px 8px rgba(0,0,0,0.45)",
+                }}
+              >
+                {pillLabel}
+              </span>
+            </div>
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
+                background: t.tableBg,
+                border: `1px solid ${t.tableBorder}`,
+                borderRadius: "7px",
+                padding: "9px 5px 5px",
+              }}
+            >
+              {renderOniPanel()}
+            </div>
+          </div>
+
+          {renderOniFooter()}
+        </div>
+      </div>
+    );
+  };
+
   const renderPosterCard = (t: Theme) => {
+    if (t.posterVariant === "oni") return renderOniPosterCard(t);
     const isWide = format === "landscape";
     const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
     const condFont = "'Barlow Condensed', 'Inter', sans-serif";

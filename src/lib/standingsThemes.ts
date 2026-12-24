@@ -4,6 +4,7 @@ export interface StandingsTheme {
   id: string;
   name: string;
   layout: ThemeLayout;
+  posterVariant?: "frost" | "oni";
   // Background
   bg: string;           // CSS background (gradient or solid)
   bgImage?: string;     // optional background-image url
@@ -48,6 +49,7 @@ const themes: StandingsTheme[] = [
     id: "frost-tactical",
     name: "Frost Tactical",
     layout: "poster",
+    posterVariant: "frost",
     bg: "#061b3a",
     bgImage: "/images/bg_frost_tactical.jpg",
     overlay: "linear-gradient(180deg,rgba(4,18,44,0.44) 0%,rgba(5,24,62,0.16) 52%,rgba(4,20,52,0.42) 100%)",
@@ -75,6 +77,40 @@ const themes: StandingsTheme[] = [
     footerAccent: "rgba(56,189,248,0.6)",
     legendText: "rgba(186,230,253,0.75)",
     previewColors: ["#072554", "#38bdf8"],
+  },
+  // Poster 2. Crimson Oni (Esports Poster matching PointCalc red samurai/oni theme)
+  {
+    id: "crimson-oni",
+    name: "Crimson Oni",
+    layout: "poster",
+    posterVariant: "oni",
+    bg: "#1f040b",
+    bgImage: "/images/bg_crimson_oni.jpg",
+    overlay: "linear-gradient(180deg,rgba(26,4,10,0.36) 0%,rgba(16,3,7,0.18) 52%,rgba(22,3,9,0.44) 100%)",
+    titleColor: "#ffffff",
+    titleShadow: "0 2px 14px rgba(244,63,94,0.5)",
+    badgeBg: "#facc15",
+    badgeBorder: "rgba(253,224,71,0.7)",
+    badgeText: "#1a0a06",
+    tableBg: "linear-gradient(180deg,rgba(225,29,72,0.9) 0%,rgba(190,18,60,0.9) 100%)",
+    tableBorder: "rgba(253,164,175,0.38)",
+    headerBg: "rgba(20,5,10,0.88)",
+    headerBorder: "rgba(253,164,175,0.32)",
+    headerText: "#ffe4e6",
+    rowEven: "rgba(16,5,9,0.93)",
+    rowOdd: "rgba(24,7,13,0.93)",
+    rowBorder: "rgba(244,63,94,0.22)",
+    cellText: "#ffffff",
+    rank1: "#facc15",
+    rank2: "#facc15",
+    rank3: "#facc15",
+    rankDefault: "#facc15",
+    rankDefaultText: "#1a0a06",
+    accentColor: "#facc15",
+    footerText: "rgba(255,228,230,0.8)",
+    footerAccent: "#facc15",
+    legendText: "rgba(254,240,138,0.88)",
+    previewColors: ["#be123c", "#facc15"],
   },
   // 1. Default Violet (current)
   {
