@@ -1,6 +1,6 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
-import { Share2, Download, Tag, Type } from "lucide-react";
+import { Share2, Download, Tag, Type, Pencil } from "lucide-react";
 import { TeamNameMode } from "@/lib/registrationValidation";
 
 type Format = "square" | "landscape";
@@ -8,6 +8,7 @@ type Format = "square" | "landscape";
 interface Props {
   onShare: () => void;
   onDownload: () => void;
+  onEdit?: () => void;
   disabled?: boolean;
   format?: Format;
   onFormatChange?: (f: Format) => void;
@@ -42,7 +43,7 @@ const FORMATS: { key: Format; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
-export default function ExportPopover({ onShare, onDownload, disabled, format, onFormatChange, nameMode, onNameModeChange, children }: Props) {
+export default function ExportPopover({ onShare, onDownload, onEdit, disabled, format, onFormatChange, nameMode, onNameModeChange, children }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -128,22 +129,33 @@ export default function ExportPopover({ onShare, onDownload, disabled, format, o
             {/* Custom actions (e.g. Logos / Roster, Start slot) */}
             {children}
 
-            {/* Share | Save on 1 row */}
-            <div className="grid grid-cols-2 gap-1 pt-1 border-t border-white/10">
-              <button
-                type="button"
-                onClick={() => { onShare(); setOpen(false); }}
-                className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-white bg-white/[0.06] hover:bg-white/15 transition-colors active:scale-95"
-              >
-                <Share2 className="h-3.5 w-3.5" /> Share
-              </button>
-              <button
-                type="button"
-                onClick={() => { onDownload(); setOpen(false); }}
-                className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-white bg-white/[0.06] hover:bg-white/15 transition-colors active:scale-95"
-              >
-                <Download className="h-3.5 w-3.5" /> Save
-              </button>
+            {/* Actions: Edit (optional) + Share | Save */}
+            <div className="pt-1 border-t border-white/10 space-y-1">
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={() => { onEdit(); setOpen(false); }}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-purple-300 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/25 transition-colors active:scale-95"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Edit
+                </button>
+              )}
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => { onShare(); setOpen(false); }}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-white bg-white/[0.06] hover:bg-white/15 transition-colors active:scale-95"
+                >
+                  <Share2 className="h-3.5 w-3.5" /> Share
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { onDownload(); setOpen(false); }}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold text-white bg-white/[0.06] hover:bg-white/15 transition-colors active:scale-95"
+                >
+                  <Download className="h-3.5 w-3.5" /> Save
+                </button>
+              </div>
             </div>
           </div>
         </>

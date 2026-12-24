@@ -9,11 +9,14 @@ interface Props {
   renderCard: (theme: Theme, index: number) => ReactNode;
   activeRef?: React.RefObject<HTMLDivElement | null>;
   align?: "center" | "start";
+  initialIndex?: number;
   onActiveIndexChange?: (index: number) => void;
 }
 
-export default function ThemeCarousel({ renderCard, activeRef, align = "center", onActiveIndexChange }: Props) {
-  const [idx, setIdx] = useState(0);
+export default function ThemeCarousel({ renderCard, activeRef, align = "center", initialIndex = 0, onActiveIndexChange }: Props) {
+  const [idx, setIdx] = useState(() =>
+    Math.max(0, Math.min(initialIndex, standingsThemes.length - 1))
+  );
   // Track touch start to detect intentional left/right swipe vs. vertical scroll
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);

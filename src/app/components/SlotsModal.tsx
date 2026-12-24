@@ -454,13 +454,6 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
     );
   };
 
-  // Wrap renderCard for carousel — adds click-to-edit
-  const carouselRenderCard = (t: typeof standingsThemes[0], i: number) => (
-    <div key={t.id} className="shrink-0" onClick={() => { setActiveIdx(i); setEditingIdx(i); }} style={{ cursor: "pointer" }}>
-      {renderCard(t, i)}
-    </div>
-  );
-
   // Editor mode
   if (editingIdx !== null) {
     return (
@@ -503,6 +496,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
         </div>
 
         <ExportPopover
+          onEdit={() => setEditingIdx(activeIdx)}
           onShare={() => capture(false)}
           onDownload={() => capture(true)}
           format={format}
@@ -592,7 +586,7 @@ export default function SlotsModal({ tournament, groupFilter, setGroupFilter, on
       </div>
 
       {/* Centered preview carousel */}
-      <ThemeCarousel renderCard={carouselRenderCard} onActiveIndexChange={handleActiveIndexChange} />
+      <ThemeCarousel renderCard={renderCard} initialIndex={activeIdx} onActiveIndexChange={handleActiveIndexChange} />
     </div>
   );
 }

@@ -752,13 +752,6 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
   };
 
 
-  // Wrap renderCard for carousel — adds click-to-edit
-  const carouselRenderCard = (t: typeof standingsThemes[0], i: number) => (
-    <div key={t.id} className="shrink-0" onClick={() => { setActiveIdx(i); setEditingIdx(i); }} style={{ cursor: "pointer" }}>
-      {renderCard(t, i)}
-    </div>
-  );
-
   // Editor mode
   if (editingIdx !== null) {
     return (
@@ -785,7 +778,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
           <p className="text-xs font-bold tracking-widest text-white/30">STANDINGS</p>
           {tournament.splitEnabled && <GroupFilterDropdown value={groupFilter} onChange={setGroupFilter} groupCount={tournament.groupCount ?? 2} showFinal={tournament.teams.some(t => t.group === "final")} />}
         </div>
-        <ExportPopover onShare={() => capture(false)} onDownload={() => capture(true)} format={format} onFormatChange={setFormat} nameMode={nameMode} onNameModeChange={setNameMode}>
+        <ExportPopover onEdit={() => setEditingIdx(activeIdx)} onShare={() => capture(false)} onDownload={() => capture(true)} format={format} onFormatChange={setFormat} nameMode={nameMode} onNameModeChange={setNameMode}>
           <button
             type="button"
             onClick={toggleShowLogos}
@@ -808,7 +801,7 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
           </button>
         </ExportPopover>
       </div>
-      <ThemeCarousel renderCard={carouselRenderCard} onActiveIndexChange={handleActiveIndexChange} />
+      <ThemeCarousel renderCard={renderCard} initialIndex={activeIdx} onActiveIndexChange={handleActiveIndexChange} />
     </div>
   );
 }
