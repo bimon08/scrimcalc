@@ -4,7 +4,7 @@ export interface StandingsTheme {
   id: string;
   name: string;
   layout: ThemeLayout;
-  posterVariant?: "frost" | "oni";
+  posterVariant?: "frost" | "oni" | "volt";
   // Background
   bg: string;           // CSS background (gradient or solid)
   bgImage?: string;     // optional background-image url
@@ -111,6 +111,40 @@ const themes: StandingsTheme[] = [
     footerAccent: "#facc15",
     legendText: "rgba(254,240,138,0.88)",
     previewColors: ["#be123c", "#facc15"],
+  },
+  // Poster 3. Cyber Volt (Esports Poster matching PointCalc dark carbon & electric yellow theme)
+  {
+    id: "cyber-volt",
+    name: "Cyber Volt",
+    layout: "poster",
+    posterVariant: "volt",
+    bg: "#090a0e",
+    bgImage: "/images/bg_cyber_volt.jpg",
+    overlay: "linear-gradient(180deg,rgba(9,10,14,0.34) 0%,rgba(9,10,14,0.12) 50%,rgba(9,10,14,0.44) 100%)",
+    titleColor: "#ffffff",
+    titleShadow: "0 2px 14px rgba(0,0,0,0.65)",
+    badgeBg: "#ffffff",
+    badgeBorder: "rgba(255,255,255,0.6)",
+    badgeText: "#090a0e",
+    tableBg: "rgba(12,13,18,0.84)",
+    tableBorder: "rgba(255,255,255,0.14)",
+    headerBg: "#facc15",
+    headerBorder: "#eab308",
+    headerText: "#111216",
+    rowEven: "rgba(17,19,26,0.9)",
+    rowOdd: "rgba(23,26,35,0.9)",
+    rowBorder: "rgba(255,255,255,0.14)",
+    cellText: "#ffffff",
+    rank1: "#ffffff",
+    rank2: "#ffffff",
+    rank3: "#ffffff",
+    rankDefault: "transparent",
+    rankDefaultText: "#ffffff",
+    accentColor: "#facc15",
+    footerText: "rgba(255,255,255,0.86)",
+    footerAccent: "#facc15",
+    legendText: "rgba(250,204,21,0.9)",
+    previewColors: ["#11131a", "#facc15"],
   },
   // 1. Default Violet (current)
   {
