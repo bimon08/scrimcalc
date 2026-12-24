@@ -117,7 +117,7 @@ export default function ThemeCarousel({
   const translateX = `calc(${leftOffset} - ${idx} * (${resolvedCardW} + ${stepGap}))`;
 
   return (
-    <div className={`flex-1 min-h-0 flex flex-col overflow-hidden relative ${align === "start" ? "justify-start" : "justify-center"}`}>
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
       {/* Arrows (subtle on desktop/hover, unobtrusive in peek mode) */}
       {idx > 0 && (
         <button
@@ -142,10 +142,10 @@ export default function ThemeCarousel({
         </button>
       )}
 
-      {/* Cards strip — transform-based, no scroll container */}
-      <div className="overflow-hidden py-1" ref={stripRef}>
+      {/* Cards strip — transform-based horizontally, scrollable vertically for 15+ team posters */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar py-1 flex flex-col" ref={stripRef}>
         <div
-          className="flex items-center will-change-transform"
+          className={`flex items-start will-change-transform ${align === "start" ? "" : "my-auto"}`}
           style={{
             gap: stepGap,
             transform: `translateX(${translateX})`,

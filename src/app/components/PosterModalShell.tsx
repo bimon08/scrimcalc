@@ -267,6 +267,17 @@ export default function PosterModalShell({
     }
     const prevSelected = selectedLogoId;
     setSelectedLogoId(null);
+
+    const scrolledParents: Array<{ node: HTMLElement; top: number }> = [];
+    let parent = el.parentElement;
+    while (parent) {
+      if (parent.scrollTop > 0) {
+        scrolledParents.push({ node: parent, top: parent.scrollTop });
+        parent.scrollTop = 0;
+      }
+      parent = parent.parentElement;
+    }
+
     await new Promise((r) => setTimeout(r, 50));
     try {
       await exportCardAsImage({
@@ -276,6 +287,9 @@ export default function PosterModalShell({
         download,
       });
     } finally {
+      for (const item of scrolledParents) {
+        item.node.scrollTop = item.top;
+      }
       setSelectedLogoId(prevSelected);
     }
   }, [exportFileName, shareTitle, selectedLogoId]);

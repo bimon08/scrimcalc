@@ -449,7 +449,19 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
   const renderPosterCard = (t: Theme) => {
     const isWide = format === "landscape";
-    const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
+    const activeRestCount =
+      activeTab === "table"
+        ? Math.max(0, filteredStandings.length - 1)
+        : activeTab === "warhead"
+          ? Math.max(0, Math.min(19, warheadData.length - 1))
+          : Math.max(0, Math.min(19, topFraggers.length - 1));
+    const cardAspect = (() => {
+      if (isWide) return "16/9";
+      if (format === "square") return "1/1";
+      if (activeRestCount <= 12) return "4/5";
+      const heightRatio = Math.min(2.35, 1.25 + (activeRestCount - 12) * 0.058);
+      return `4/${(4 * heightRatio).toFixed(2)}`;
+    })();
     const condFont = "'Barlow Condensed', 'Inter', sans-serif";
     const modeTitle =
       activeTab === "table"
@@ -557,18 +569,23 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
 
         const top = filteredStandings[0];
         const rest = filteredStandings.slice(1);
-        const twoCol = isWide || rest.length > 19;
+        const twoCol = isWide;
         const perColCount = twoCol ? Math.ceil(rest.length / 2) : rest.length;
         const cols = twoCol
           ? [rest.slice(0, perColCount), rest.slice(perColCount)].filter((c) => c.length > 0)
           : rest.length > 0 ? [rest] : [];
 
-        const rowFs = perColCount > 15 ? "6px" : perColCount > 11 ? "6.8px" : "7.4px";
-        const rowGap = perColCount > 15 ? "1.5px" : perColCount > 11 ? "2px" : "2.5px";
-        const logoBox = perColCount > 15 ? 11 : perColCount > 11 ? 12 : 13;
-        const statW = twoCol ? "12px" : "16px";
-        const totalW = twoCol ? "17px" : "22px";
-        const rankW = twoCol ? "15px" : "19px";
+        const isTightSquare = format === "square" && rest.length > 14;
+        const rowFs = twoCol
+          ? (perColCount > 11 ? "6px" : "6.8px")
+          : isTightSquare
+            ? (rest.length > 18 ? "5.6px" : "6.3px")
+            : (rest.length > 12 ? "7.1px" : "7.5px");
+        const rowGap = twoCol || isTightSquare ? "1.5px" : "2.5px";
+        const logoBox = twoCol ? 10 : isTightSquare ? 10 : (rest.length > 12 ? 12 : 13);
+        const statW = twoCol ? "12px" : "17px";
+        const totalW = twoCol ? "17px" : "23px";
+        const rankW = twoCol ? "15px" : "20px";
         const colHeadFs = twoCol ? "4.5px" : "5.2px";
 
         return (
@@ -774,14 +791,15 @@ export default function StandingsModal({ tournament, standings, standingsTab, gr
       const top = items[0];
       const rest = items.slice(1, 20);
       const showItemLogo = activeTab === "warhead" && showLogos;
-      const twoCol = isWide || rest.length > 14;
+      const twoCol = isWide;
       const perColCount = twoCol ? Math.ceil(rest.length / 2) : rest.length;
       const cols = twoCol
         ? [rest.slice(0, perColCount), rest.slice(perColCount)].filter((c) => c.length > 0)
         : rest.length > 0 ? [rest] : [];
-      const rowFs = perColCount > 12 ? "6.6px" : "7.5px";
-      const rowGap = perColCount > 12 ? "1.8px" : "2.5px";
-      const logoBox = perColCount > 12 ? 12 : 13;
+      const isTightSquare = format === "square" && rest.length > 14;
+      const rowFs = twoCol || isTightSquare ? "6.6px" : "7.5px";
+      const rowGap = twoCol || isTightSquare ? "1.6px" : "2.5px";
+      const logoBox = twoCol || isTightSquare ? 11 : 13;
 
       return (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
