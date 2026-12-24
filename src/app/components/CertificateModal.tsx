@@ -151,11 +151,11 @@ export default function CertificateModal({
     const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
     const condFont = "'Barlow Condensed', 'Inter', sans-serif";
     const eventTitle = tournament.name || "Event Name";
-    const logoBoxSize = isWide ? 42 : format === "square" ? 54 : 68;
+    const logoBoxSize = isWide ? 48 : format === "square" ? 72 : 94;
     const awardFs =
       awardTitle.length > 13
-        ? isWide ? "13px" : "16px"
-        : isWide ? "16px" : "21px";
+        ? isWide ? "15px" : "21px"
+        : isWide ? "20px" : "28px";
 
     return (
       <div
@@ -165,7 +165,7 @@ export default function CertificateModal({
         <CardBgImage src={t.bgImage} />
         {t.overlay !== "none" && <div className="absolute inset-0" style={{ background: t.overlay }} />}
 
-        <div className="relative z-10 h-full flex flex-col" style={{ padding: isWide ? "6px 10px" : "9px 10px 7px" }}>
+        <div className="relative z-10 h-full flex flex-col" style={{ padding: isWide ? "6px 10px" : "9px 11px 7px" }}>
           {/* Top metadata + Organiser */}
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", minHeight: "12px", flexShrink: 0 }}>
             <span style={{ fontSize: "5.2px", fontWeight: 600, color: "rgba(224,242,254,0.85)", minWidth: "44px" }}>
@@ -174,10 +174,10 @@ export default function CertificateModal({
             <div style={{ textAlign: "center", flex: 1 }}>
               {posterMeta.organiser.trim() && (
                 <>
-                  <div style={{ fontSize: "7.2px", fontWeight: 700, color: "#ffffff", lineHeight: 1.05 }}>
+                  <div style={{ fontSize: "7.5px", fontWeight: 700, color: "#ffffff", lineHeight: 1.05 }}>
                     {posterMeta.organiser.trim()}
                   </div>
-                  <div style={{ fontSize: "4px", fontWeight: 700, letterSpacing: "0.28em", color: "rgba(224,242,254,0.75)", marginTop: "1px" }}>
+                  <div style={{ fontSize: "3.8px", fontWeight: 700, letterSpacing: "0.3em", color: "rgba(224,242,254,0.75)", marginTop: "1px" }}>
                     PRESENTS
                   </div>
                 </>
@@ -193,18 +193,18 @@ export default function CertificateModal({
           </div>
 
           {/* Title: CERTIFICATE OF APPRECIATION + Event Name pill */}
-          <div style={{ textAlign: "center", flexShrink: 0, marginTop: isWide ? "2px" : "5px" }}>
-            <div style={{ fontSize: isWide ? "6.2px" : "7.5px", fontWeight: 800, letterSpacing: "0.18em", color: "rgba(224,242,254,0.92)", lineHeight: 1.1 }}>
+          <div style={{ textAlign: "center", flexShrink: 0, marginTop: isWide ? "2px" : "6px" }}>
+            <div style={{ fontSize: isWide ? "6.2px" : "7.6px", fontWeight: 800, letterSpacing: "0.18em", color: "rgba(224,242,254,0.94)", lineHeight: 1.05 }}>
               CERTIFICATE OF
             </div>
             <div
               style={{
                 fontFamily: condFont,
-                fontSize: isWide ? "17px" : "22px",
+                fontSize: isWide ? "18px" : "24px",
                 fontWeight: 900,
                 color: "#ffffff",
-                letterSpacing: "0.04em",
-                lineHeight: 0.92,
+                letterSpacing: "0.03em",
+                lineHeight: 0.9,
                 textShadow: t.titleShadow,
                 marginTop: "1px",
               }}
@@ -212,18 +212,18 @@ export default function CertificateModal({
               APPRECIATION
             </div>
 
-            <div style={{ display: "flex", justifyContent: "center", marginTop: isWide ? "3px" : "4px" }}>
+            <div style={{ display: "flex", justifyContent: "center", marginTop: isWide ? "3px" : "5px", position: "relative", zIndex: 2 }}>
               <span
                 style={{
                   background: "linear-gradient(180deg, #ffffff 0%, #dbeafe 100%)",
                   color: "#06214c",
                   borderRadius: "4px",
-                  padding: "2px 18px",
-                  fontSize: "6.8px",
+                  padding: "2px 22px",
+                  fontSize: "7px",
                   fontWeight: 800,
-                  letterSpacing: "0.03em",
+                  letterSpacing: "0.02em",
                   boxShadow: "0 2px 8px rgba(0,0,0,0.28)",
-                  maxWidth: "78%",
+                  maxWidth: "82%",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
@@ -240,18 +240,19 @@ export default function CertificateModal({
               position: "relative",
               flex: 1,
               minHeight: 0,
-              marginTop: isWide ? "-5px" : "-6px",
-              borderRadius: "8px",
-              border: "1px solid rgba(125,211,252,0.58)",
-              background: "linear-gradient(180deg, rgba(6,28,66,0.34) 0%, rgba(4,20,52,0.56) 100%)",
-              padding: isWide ? "8px 10px 6px" : "10px 10px 8px",
+              marginTop: "-6px",
+              borderRadius: "9px",
+              border: "1px solid rgba(125,211,252,0.62)",
+              background: "linear-gradient(180deg, rgba(6,28,66,0.32) 0%, rgba(4,20,52,0.58) 100%)",
+              padding: isWide ? "9px 10px 6px" : "12px 12px 8px",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
-              justifyContent: "space-between",
+              justifyContent: "center",
+              gap: isWide ? "3px" : "6px",
             }}
           >
-            <div style={{ fontSize: "5.2px", fontWeight: 800, letterSpacing: "0.24em", color: "rgba(224,242,254,0.88)", marginTop: "2px" }}>
+            <div style={{ fontSize: "5.2px", fontWeight: 800, letterSpacing: "0.24em", color: "rgba(224,242,254,0.88)" }}>
               SCRIMS
             </div>
 
@@ -261,29 +262,29 @@ export default function CertificateModal({
                 style={{
                   width: `${logoBoxSize}px`,
                   height: `${logoBoxSize}px`,
-                  borderRadius: "10px",
-                  background: "linear-gradient(180deg, #e0f2fe 0%, #bae6fd 100%)",
-                  border: "1.5px solid rgba(255,255,255,0.88)",
-                  boxShadow: "0 8px 22px rgba(2,12,32,0.45)",
+                  borderRadius: "12px",
+                  background: "linear-gradient(180deg, #f0f9ff 0%, #bae6fd 100%)",
+                  border: "2px solid rgba(255,255,255,0.92)",
+                  boxShadow: "0 10px 24px rgba(2,12,32,0.45)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   overflow: "hidden",
-                  padding: "4px",
+                  padding: "5px",
                   flexShrink: 0,
                 }}
               >
-                <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="18px" sizePx={logoBoxSize - 10} />
+                <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="22px" sizePx={logoBoxSize - 12} />
               </div>
             ) : (
               <div
                 style={{
-                  padding: "5px 14px",
-                  borderRadius: "8px",
+                  padding: "6px 18px",
+                  borderRadius: "10px",
                   background: "rgba(224,242,254,0.16)",
                   border: "1px solid rgba(186,230,253,0.45)",
                   fontFamily: condFont,
-                  fontSize: "18px",
+                  fontSize: "22px",
                   fontWeight: 900,
                   color: "#ffffff",
                 }}
@@ -294,7 +295,7 @@ export default function CertificateModal({
 
             {/* Team Name + CHAMPIONS + Stats */}
             <div style={{ textAlign: "center", width: "100%", flexShrink: 0 }}>
-              <div style={{ fontSize: isWide ? "7.5px" : "8.8px", fontWeight: 700, color: "#e0f2fe", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 12px" }}>
+              <div style={{ fontSize: isWide ? "8px" : "10px", fontWeight: 700, color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 14px" }}>
                 {displayTeamName}
               </div>
               <div
@@ -303,32 +304,32 @@ export default function CertificateModal({
                   fontSize: awardFs,
                   fontWeight: 900,
                   color: "#ffffff",
-                  letterSpacing: "0.04em",
-                  lineHeight: 0.94,
-                  textShadow: "0 2px 12px rgba(56,189,248,0.45)",
+                  letterSpacing: "0.03em",
+                  lineHeight: 0.9,
+                  textShadow: "0 2px 14px rgba(56,189,248,0.45)",
                   marginTop: "1px",
                 }}
               >
                 {awardTitle}
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: isWide ? "12px" : "14px", marginTop: isWide ? "3px" : "6px" }}>
+              <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "center", gap: isWide ? "14px" : "16px", marginTop: isWide ? "4px" : "7px" }}>
                 {[
                   { label: "POS.P", val: selectedRow.placementPoints },
                   { label: "TOTAL", val: selectedRow.totalPoints, highlight: true },
                   { label: "FIN.P", val: selectedRow.totalKills },
                 ].map((stat) => (
-                  <div key={stat.label} style={{ textAlign: "center", minWidth: "24px" }}>
-                    <div style={{ fontSize: "4.4px", fontWeight: 700, letterSpacing: "0.08em", color: "rgba(186,230,253,0.8)" }}>
+                  <div key={stat.label} style={{ textAlign: "center", minWidth: "26px" }}>
+                    <div style={{ fontSize: "4.4px", fontWeight: 700, letterSpacing: "0.08em", color: "rgba(186,230,253,0.84)" }}>
                       {stat.label}
                     </div>
                     <div
                       style={{
                         fontFamily: condFont,
-                        fontSize: stat.highlight ? (isWide ? "11px" : "13px") : (isWide ? "9.5px" : "11px"),
+                        fontSize: stat.highlight ? (isWide ? "12.5px" : "16px") : (isWide ? "10px" : "12px"),
                         fontWeight: 900,
                         color: stat.highlight ? "#ffffff" : "rgba(255,255,255,0.92)",
-                        lineHeight: 1,
+                        lineHeight: 0.95,
                       }}
                     >
                       {String(stat.val).padStart(2, "0")}
@@ -342,36 +343,36 @@ export default function CertificateModal({
             <div
               style={{
                 position: "absolute",
-                right: "6px",
-                bottom: "-10px",
-                width: isWide ? "44px" : "48px",
+                right: "8px",
+                bottom: "-6px",
+                width: isWide ? "46px" : "52px",
                 borderRadius: "6px",
-                background: "linear-gradient(180deg, #e0f2fe 0%, #bae6fd 100%)",
-                border: "1px solid rgba(255,255,255,0.9)",
+                background: "linear-gradient(180deg, #f0f9ff 0%, #bae6fd 100%)",
+                border: "1px solid rgba(255,255,255,0.95)",
                 boxShadow: "0 4px 12px rgba(2,12,32,0.4)",
-                padding: "4px 4px 3px",
+                padding: "4px 5px 3px",
                 textAlign: "center",
                 color: "#06214c",
               }}
             >
-              <div style={{ fontSize: "4.6px", fontWeight: 800, fontStyle: "italic", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.1 }}>
+              <div style={{ fontSize: "4.5px", fontWeight: 800, fontStyle: "italic", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.1 }}>
                 {displaySig}
               </div>
               <div style={{ height: "1px", background: "rgba(6,33,76,0.28)", margin: "2px 4px 1px" }} />
-              <div style={{ fontSize: "3.3px", fontWeight: 800, letterSpacing: "0.08em", opacity: 0.72 }}>
+              <div style={{ fontSize: "3.2px", fontWeight: 800, letterSpacing: "0.08em", opacity: 0.72 }}>
                 SIGNATURE
               </div>
-              <div style={{ fontSize: "3.3px", fontWeight: 700, opacity: 0.65, marginTop: "3px" }}>
+              <div style={{ fontSize: "3.2px", fontWeight: 700, opacity: 0.65, marginTop: "3px" }}>
                 DATE
               </div>
-              <div style={{ fontFamily: condFont, fontSize: "5.8px", fontWeight: 900, lineHeight: 1 }}>
+              <div style={{ fontFamily: condFont, fontSize: "6px", fontWeight: 900, lineHeight: 1 }}>
                 {displayDate}
               </div>
             </div>
           </div>
 
           {/* Bottom footer: game label left, ScrimCalc center/left */}
-          <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: isWide ? "4px" : "7px", paddingRight: "54px", minHeight: "10px" }}>
+          <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: isWide ? "4px" : "8px", paddingRight: "60px", minHeight: "10px" }}>
             {posterMeta.gameLabel.trim() ? (
               <span style={{ fontFamily: condFont, fontSize: "6.5px", fontWeight: 900, letterSpacing: "0.05em", color: "#ffffff", textTransform: "uppercase", lineHeight: 1 }}>
                 {posterMeta.gameLabel.trim()}
@@ -392,11 +393,11 @@ export default function CertificateModal({
     const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
     const condFont = "'Barlow Condensed', 'Inter', sans-serif";
     const eventTitle = (tournament.name || "EVENT NAME").toUpperCase();
-    const logoBoxSize = isWide ? 40 : format === "square" ? 50 : 62;
+    const logoBoxSize = isWide ? 44 : format === "square" ? 66 : 84;
     const awardFs =
       awardTitle.length > 13
-        ? isWide ? "12px" : "15px"
-        : isWide ? "15px" : "19px";
+        ? isWide ? "14px" : "19px"
+        : isWide ? "18px" : "25px";
 
     return (
       <div
@@ -443,7 +444,7 @@ export default function CertificateModal({
             <div style={{ fontSize: "5.5px", fontWeight: 800, letterSpacing: "0.2em", color: "#fde047" }}>
               CERTIFICATE OF
             </div>
-            <div style={{ fontFamily: condFont, fontSize: isWide ? "16px" : "20px", fontWeight: 900, color: "#ffffff", letterSpacing: "0.05em", lineHeight: 0.94, textShadow: t.titleShadow }}>
+            <div style={{ fontFamily: condFont, fontSize: isWide ? "16px" : "21px", fontWeight: 900, color: "#ffffff", letterSpacing: "0.04em", lineHeight: 0.92, textShadow: t.titleShadow }}>
               APPRECIATION
             </div>
           </div>
@@ -451,7 +452,7 @@ export default function CertificateModal({
           {/* Yellow brush ribbon + Crimson panel */}
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", marginTop: "3px" }}>
             <div style={{ display: "flex", justifyContent: "center", marginBottom: "-5px", position: "relative", zIndex: 2, flexShrink: 0 }}>
-              <span style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "2.5px 16px" }}>
+              <span style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "2.5px 18px" }}>
                 <svg viewBox="0 0 180 26" preserveAspectRatio="none" aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}>
                   <path d="M14 1.8 L42 1.0 L76 2.1 L114 0.9 L149 1.9 L166 1.2 L176 13.0 L170 21.2 L152 22.2 L114 21.4 L70 22.3 L29 21.4 L10 22.1 L3 13.4 Z" fill="#eab308" />
                   <path d="M16 3.0 L45 2.0 L82 3.0 L118 1.9 L152 2.8 L164 2.4 L172 12.6 L166 19.6 L146 20.6 L108 19.8 L64 20.6 L28 19.8 L13 20.4 L7 13.0 Z" fill="#fde047" />
@@ -470,11 +471,12 @@ export default function CertificateModal({
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
-                justifyContent: "space-between",
+                justifyContent: "center",
+                gap: isWide ? "3px" : "6px",
                 background: t.tableBg,
                 border: `1px solid ${t.tableBorder}`,
                 borderRadius: "7px",
-                padding: isWide ? "8px 8px 5px" : "10px 8px 7px",
+                padding: isWide ? "9px 8px 10px" : "12px 10px 14px",
               }}
             >
               <svg viewBox="0 0 16 16" aria-hidden="true" style={{ position: "absolute", top: "-1px", left: "-1px", width: "11px", height: "11px", pointerEvents: "none" }}>
@@ -499,7 +501,7 @@ export default function CertificateModal({
                   style={{
                     width: `${logoBoxSize}px`,
                     height: `${logoBoxSize}px`,
-                    borderRadius: "9px",
+                    borderRadius: "11px",
                     background: "linear-gradient(180deg, #ffffff 0%, #fef08a 100%)",
                     border: "2px solid #facc15",
                     boxShadow: "0 8px 20px rgba(0,0,0,0.45)",
@@ -507,26 +509,26 @@ export default function CertificateModal({
                     alignItems: "center",
                     justifyContent: "center",
                     overflow: "hidden",
-                    padding: "4px",
+                    padding: "5px",
                   }}
                 >
-                  <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="16px" sizePx={logoBoxSize - 10} />
+                  <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="20px" sizePx={logoBoxSize - 12} />
                 </div>
               ) : (
-                <div style={{ background: "#fde047", color: "#1a0a06", borderRadius: "6px", padding: "4px 12px", fontFamily: condFont, fontSize: "16px", fontWeight: 900 }}>
+                <div style={{ background: "#fde047", color: "#1a0a06", borderRadius: "6px", padding: "5px 14px", fontFamily: condFont, fontSize: "18px", fontWeight: 900 }}>
                   #{String(selectedRank).padStart(2, "0")}
                 </div>
               )}
 
               <div style={{ textAlign: "center", width: "100%" }}>
-                <div style={{ fontSize: isWide ? "7px" : "8.2px", fontWeight: 700, color: "#fef9c3", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 10px" }}>
+                <div style={{ fontSize: isWide ? "7.5px" : "9.2px", fontWeight: 700, color: "#fef9c3", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 10px" }}>
                   {displayTeamName}
                 </div>
-                <div style={{ fontFamily: condFont, fontSize: awardFs, fontWeight: 900, color: "#ffffff", letterSpacing: "0.04em", lineHeight: 0.94 }}>
+                <div style={{ fontFamily: condFont, fontSize: awardFs, fontWeight: 900, color: "#ffffff", letterSpacing: "0.04em", lineHeight: 0.9 }}>
                   {awardTitle}
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginTop: isWide ? "3px" : "5px" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginTop: isWide ? "4px" : "6px" }}>
                   {[
                     { label: "POS.P", val: selectedRow.placementPoints },
                     { label: "TOTAL", val: selectedRow.totalPoints, highlight: true },
@@ -536,17 +538,17 @@ export default function CertificateModal({
                       key={stat.label}
                       style={{
                         background: "rgba(16,5,9,0.88)",
-                        border: `1px solid ${stat.highlight ? "rgba(250,204,21,0.65)" : "rgba(255,255,255,0.12)"}`,
+                        border: `1px solid ${stat.highlight ? "rgba(250,204,21,0.75)" : "rgba(255,255,255,0.14)"}`,
                         borderRadius: "4px",
-                        padding: "2px 7px",
-                        minWidth: "28px",
+                        padding: "2.5px 8px",
+                        minWidth: "30px",
                         textAlign: "center",
                       }}
                     >
                       <div style={{ fontSize: "4px", fontWeight: 700, color: stat.highlight ? "#fde047" : "rgba(255,228,230,0.75)" }}>
                         {stat.label}
                       </div>
-                      <div style={{ fontFamily: condFont, fontSize: stat.highlight ? "11px" : "9.5px", fontWeight: 900, color: "#ffffff", lineHeight: 1 }}>
+                      <div style={{ fontFamily: condFont, fontSize: stat.highlight ? "13px" : "10.5px", fontWeight: 900, color: "#ffffff", lineHeight: 0.95 }}>
                         {String(stat.val).padStart(2, "0")}
                       </div>
                     </div>
@@ -554,14 +556,14 @@ export default function CertificateModal({
                 </div>
               </div>
 
-              <div style={{ width: "100%", display: "flex", alignItems: "flex-end", justifyContent: "space-between", padding: "2px 4px 0", borderTop: "1px solid rgba(255,255,255,0.12)" }}>
+              <div style={{ position: "absolute", left: "8px", right: "8px", bottom: "4px", display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingTop: "2px", borderTop: "1px solid rgba(255,255,255,0.12)" }}>
                 <div style={{ textAlign: "left" }}>
-                  <div style={{ fontSize: "3.5px", fontWeight: 700, color: "rgba(255,228,230,0.7)" }}>DATE</div>
-                  <div style={{ fontFamily: condFont, fontSize: "6px", fontWeight: 800, color: "#fde047" }}>{displayDate}</div>
+                  <div style={{ fontSize: "3.4px", fontWeight: 700, color: "rgba(255,228,230,0.7)" }}>DATE</div>
+                  <div style={{ fontFamily: condFont, fontSize: "5.8px", fontWeight: 800, color: "#fde047" }}>{displayDate}</div>
                 </div>
                 <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: "4.6px", fontWeight: 700, fontStyle: "italic", color: "#ffffff" }}>{displaySig}</div>
-                  <div style={{ fontSize: "3.4px", fontWeight: 700, color: "rgba(255,228,230,0.7)", letterSpacing: "0.08em" }}>SIGNATURE</div>
+                  <div style={{ fontSize: "4.5px", fontWeight: 700, fontStyle: "italic", color: "#ffffff" }}>{displaySig}</div>
+                  <div style={{ fontSize: "3.3px", fontWeight: 700, color: "rgba(255,228,230,0.7)", letterSpacing: "0.08em" }}>SIGNATURE</div>
                 </div>
               </div>
             </div>
@@ -596,11 +598,11 @@ export default function CertificateModal({
     const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
     const condFont = "'Barlow Condensed', 'Inter', sans-serif";
     const eventTitle = tournament.name || "Event Name";
-    const logoBoxSize = isWide ? 40 : format === "square" ? 50 : 62;
+    const logoBoxSize = isWide ? 44 : format === "square" ? 66 : 84;
     const awardFs =
       awardTitle.length > 13
-        ? isWide ? "13px" : "16px"
-        : isWide ? "16px" : "20px";
+        ? isWide ? "14px" : "20px"
+        : isWide ? "18px" : "26px";
 
     return (
       <div
@@ -652,7 +654,7 @@ export default function CertificateModal({
             <div style={{ fontSize: "5.2px", fontWeight: 800, letterSpacing: "0.2em", color: "rgba(255,255,255,0.86)" }}>
               CERTIFICATE OF APPRECIATION
             </div>
-            <div style={{ fontFamily: condFont, fontSize: isWide ? "14px" : "17px", fontWeight: 900, color: "#facc15", letterSpacing: "0.04em", lineHeight: 0.94, marginTop: "1px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <div style={{ fontFamily: condFont, fontSize: isWide ? "15px" : "18px", fontWeight: 900, color: "#facc15", letterSpacing: "0.04em", lineHeight: 0.94, marginTop: "1px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {eventTitle}
             </div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", marginTop: "3px" }}>
@@ -667,17 +669,19 @@ export default function CertificateModal({
           {/* Center dark carbon award card */}
           <div
             style={{
+              position: "relative",
               flex: 1,
               minHeight: 0,
               marginTop: "6px",
-              borderRadius: "6px",
+              borderRadius: "7px",
               background: "rgba(15,17,24,0.88)",
-              border: "1px solid rgba(250,204,21,0.34)",
-              padding: isWide ? "6px 10px" : "10px 10px 8px",
+              border: "1px solid rgba(250,204,21,0.38)",
+              padding: isWide ? "6px 10px 10px" : "10px 10px 16px",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
-              justifyContent: "space-between",
+              justifyContent: "center",
+              gap: isWide ? "3px" : "6px",
             }}
           >
             {showLogos ? (
@@ -685,7 +689,7 @@ export default function CertificateModal({
                 style={{
                   width: `${logoBoxSize}px`,
                   height: `${logoBoxSize}px`,
-                  borderRadius: "8px",
+                  borderRadius: "10px",
                   background: "#facc15",
                   border: "2px solid #fde047",
                   boxShadow: "0 8px 20px rgba(0,0,0,0.5)",
@@ -693,36 +697,36 @@ export default function CertificateModal({
                   alignItems: "center",
                   justifyContent: "center",
                   overflow: "hidden",
-                  padding: "4px",
+                  padding: "5px",
                 }}
               >
-                <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="16px" sizePx={logoBoxSize - 10} />
+                <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="20px" sizePx={logoBoxSize - 12} />
               </div>
             ) : (
-              <div style={{ background: "#facc15", color: "#090a0e", borderRadius: "5px", padding: "4px 12px", fontFamily: condFont, fontSize: "16px", fontWeight: 900 }}>
+              <div style={{ background: "#facc15", color: "#090a0e", borderRadius: "5px", padding: "5px 14px", fontFamily: condFont, fontSize: "18px", fontWeight: 900 }}>
                 #{String(selectedRank).padStart(2, "0")}
               </div>
             )}
 
             <div style={{ textAlign: "center", width: "100%" }}>
-              <div style={{ fontSize: isWide ? "7.2px" : "8.5px", fontWeight: 700, color: "#e5e7eb", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <div style={{ fontSize: isWide ? "7.5px" : "9.5px", fontWeight: 700, color: "#e5e7eb", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {displayTeamName}
               </div>
-              <div style={{ fontFamily: condFont, fontSize: awardFs, fontWeight: 900, color: "#facc15", letterSpacing: "0.05em", lineHeight: 0.94 }}>
+              <div style={{ fontFamily: condFont, fontSize: awardFs, fontWeight: 900, color: "#facc15", letterSpacing: "0.04em", lineHeight: 0.9 }}>
                 {awardTitle}
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", marginTop: isWide ? "3px" : "6px" }}>
+              <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "center", gap: "12px", marginTop: isWide ? "4px" : "6px" }}>
                 {[
                   { label: "POS.P", val: selectedRow.placementPoints },
                   { label: "TOTAL", val: selectedRow.totalPoints, highlight: true },
                   { label: "FIN.P", val: selectedRow.totalKills },
                 ].map((stat, si) => (
-                  <div key={stat.label} style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                    {si > 0 && <span style={{ width: "1px", height: "14px", background: "rgba(255,255,255,0.2)" }} />}
+                  <div key={stat.label} style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                    {si > 0 && <span style={{ width: "1px", height: "14px", background: "rgba(255,255,255,0.22)" }} />}
                     <div style={{ textAlign: "center" }}>
-                      <div style={{ fontSize: "4.2px", fontWeight: 800, color: stat.highlight ? "#facc15" : "rgba(255,255,255,0.65)" }}>{stat.label}</div>
-                      <div style={{ fontFamily: condFont, fontSize: stat.highlight ? "11.5px" : "10px", fontWeight: 900, color: "#ffffff", lineHeight: 1 }}>
+                      <div style={{ fontSize: "4.2px", fontWeight: 800, color: stat.highlight ? "#facc15" : "rgba(255,255,255,0.68)" }}>{stat.label}</div>
+                      <div style={{ fontFamily: condFont, fontSize: stat.highlight ? "14px" : "11px", fontWeight: 900, color: "#ffffff", lineHeight: 0.95 }}>
                         {String(stat.val).padStart(2, "0")}
                       </div>
                     </div>
@@ -731,14 +735,14 @@ export default function CertificateModal({
               </div>
             </div>
 
-            <div style={{ width: "100%", display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingTop: "3px", borderTop: "1px solid rgba(255,255,255,0.12)" }}>
+            <div style={{ position: "absolute", left: "10px", right: "10px", bottom: "4px", display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingTop: "2px", borderTop: "1px solid rgba(255,255,255,0.12)" }}>
               <div>
-                <div style={{ fontSize: "3.5px", fontWeight: 700, color: "rgba(255,255,255,0.55)" }}>DATE</div>
-                <div style={{ fontFamily: condFont, fontSize: "6px", fontWeight: 800, color: "#facc15" }}>{displayDate}</div>
+                <div style={{ fontSize: "3.4px", fontWeight: 700, color: "rgba(255,255,255,0.55)" }}>DATE</div>
+                <div style={{ fontFamily: condFont, fontSize: "5.8px", fontWeight: 800, color: "#facc15" }}>{displayDate}</div>
               </div>
               <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: "4.6px", fontWeight: 700, fontStyle: "italic", color: "#ffffff" }}>{displaySig}</div>
-                <div style={{ fontSize: "3.4px", fontWeight: 700, color: "rgba(255,255,255,0.55)", letterSpacing: "0.08em" }}>SIGNATURE</div>
+                <div style={{ fontSize: "4.5px", fontWeight: 700, fontStyle: "italic", color: "#ffffff" }}>{displaySig}</div>
+                <div style={{ fontSize: "3.3px", fontWeight: 700, color: "rgba(255,255,255,0.55)", letterSpacing: "0.08em" }}>SIGNATURE</div>
               </div>
             </div>
           </div>
@@ -765,11 +769,11 @@ export default function CertificateModal({
     const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
     const condFont = "'Barlow Condensed', 'Inter', sans-serif";
     const eventTitle = tournament.name || "Event Name";
-    const logoBoxSize = isWide ? 40 : format === "square" ? 50 : 62;
+    const logoBoxSize = isWide ? 44 : format === "square" ? 66 : 84;
     const awardFs =
       awardTitle.length > 13
-        ? isWide ? "12px" : "15px"
-        : isWide ? "15px" : "19px";
+        ? isWide ? "14px" : "19px"
+        : isWide ? "18px" : "25px";
 
     return (
       <div
@@ -816,17 +820,19 @@ export default function CertificateModal({
 
           <div
             style={{
+              position: "relative",
               flex: 1,
               minHeight: 0,
               marginTop: "5px",
               borderRadius: "7px",
-              background: "rgba(224,240,252,0.78)",
-              border: "1px solid rgba(255,255,255,0.88)",
-              padding: isWide ? "6px 10px" : "9px 10px 7px",
+              background: "rgba(224,240,252,0.8)",
+              border: "1px solid rgba(255,255,255,0.9)",
+              padding: isWide ? "6px 10px 12px" : "9px 10px 16px",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
-              justifyContent: "space-between",
+              justifyContent: "center",
+              gap: isWide ? "3px" : "6px",
             }}
           >
             <span style={{ fontSize: "4.6px", fontWeight: 800, letterSpacing: "0.22em", color: "#0c2d3e" }}>SCRIMS</span>
@@ -836,7 +842,7 @@ export default function CertificateModal({
                 style={{
                   width: `${logoBoxSize}px`,
                   height: `${logoBoxSize}px`,
-                  borderRadius: "9px",
+                  borderRadius: "10px",
                   background: "#ffffff",
                   border: "1.5px solid rgba(148,195,224,0.9)",
                   boxShadow: "0 6px 16px rgba(12,45,62,0.18)",
@@ -844,13 +850,13 @@ export default function CertificateModal({
                   alignItems: "center",
                   justifyContent: "center",
                   overflow: "hidden",
-                  padding: "4px",
+                  padding: "5px",
                 }}
               >
-                <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="16px" sizePx={logoBoxSize - 10} />
+                <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="20px" sizePx={logoBoxSize - 12} />
               </div>
             ) : (
-              <div style={{ background: "#0c2d3e", color: "#ffffff", borderRadius: "5px", padding: "4px 12px", fontFamily: condFont, fontSize: "16px", fontWeight: 900 }}>
+              <div style={{ background: "#0c2d3e", color: "#ffffff", borderRadius: "5px", padding: "5px 14px", fontFamily: condFont, fontSize: "18px", fontWeight: 900 }}>
                 #{String(selectedRank).padStart(2, "0")}
               </div>
             )}
@@ -859,20 +865,20 @@ export default function CertificateModal({
               <div
                 style={{
                   background: "linear-gradient(180deg, #0b2d3e 0%, #15455d 55%, #0c3143 100%)",
-                  borderRadius: "4px",
-                  padding: "3px 10px",
-                  margin: "0 6px",
+                  borderRadius: "5px",
+                  padding: "4px 10px",
+                  margin: "0 4px",
                 }}
               >
-                <div style={{ fontSize: isWide ? "6.8px" : "7.8px", fontWeight: 700, color: "#bae6fd", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <div style={{ fontSize: isWide ? "7.2px" : "8.6px", fontWeight: 700, color: "#bae6fd", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {displayTeamName}
                 </div>
-                <div style={{ fontFamily: condFont, fontSize: awardFs, fontWeight: 900, color: "#ffffff", letterSpacing: "0.04em", lineHeight: 0.94 }}>
+                <div style={{ fontFamily: condFont, fontSize: awardFs, fontWeight: 900, color: "#ffffff", letterSpacing: "0.04em", lineHeight: 0.9 }}>
                   {awardTitle}
                 </div>
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", marginTop: isWide ? "3px" : "5px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", marginTop: isWide ? "3px" : "6px" }}>
                 {[
                   { label: "POS.P", val: selectedRow.placementPoints },
                   { label: "TOTAL", val: selectedRow.totalPoints, highlight: true },
@@ -885,12 +891,12 @@ export default function CertificateModal({
                       border: "1px solid rgba(148,195,224,0.8)",
                       borderRadius: "3.5px",
                       padding: "2px 8px",
-                      minWidth: "28px",
+                      minWidth: "30px",
                       color: "#0b2838",
                     }}
                   >
                     <div style={{ fontSize: "4px", fontWeight: 800, opacity: 0.72 }}>{stat.label}</div>
-                    <div style={{ fontFamily: condFont, fontSize: stat.highlight ? "11px" : "9.5px", fontWeight: 900, lineHeight: 1 }}>
+                    <div style={{ fontFamily: condFont, fontSize: stat.highlight ? "13px" : "10.5px", fontWeight: 900, lineHeight: 0.95 }}>
                       {String(stat.val).padStart(2, "0")}
                     </div>
                   </div>
@@ -898,14 +904,14 @@ export default function CertificateModal({
               </div>
             </div>
 
-            <div style={{ width: "100%", display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingTop: "3px", borderTop: "1px solid rgba(12,45,62,0.16)" }}>
+            <div style={{ position: "absolute", left: "10px", right: "10px", bottom: "4px", display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingTop: "2px", borderTop: "1px solid rgba(12,45,62,0.16)" }}>
               <div>
-                <div style={{ fontSize: "3.5px", fontWeight: 800, color: "rgba(12,45,62,0.68)" }}>DATE</div>
-                <div style={{ fontFamily: condFont, fontSize: "6px", fontWeight: 900, color: "#0c2d3e" }}>{displayDate}</div>
+                <div style={{ fontSize: "3.4px", fontWeight: 800, color: "rgba(12,45,62,0.68)" }}>DATE</div>
+                <div style={{ fontFamily: condFont, fontSize: "5.8px", fontWeight: 900, color: "#0c2d3e" }}>{displayDate}</div>
               </div>
               <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: "4.6px", fontWeight: 700, fontStyle: "italic", color: "#0c2d3e" }}>{displaySig}</div>
-                <div style={{ fontSize: "3.4px", fontWeight: 800, color: "rgba(12,45,62,0.68)", letterSpacing: "0.08em" }}>SIGNATURE</div>
+                <div style={{ fontSize: "4.5px", fontWeight: 700, fontStyle: "italic", color: "#0c2d3e" }}>{displaySig}</div>
+                <div style={{ fontSize: "3.3px", fontWeight: 800, color: "rgba(12,45,62,0.68)", letterSpacing: "0.08em" }}>SIGNATURE</div>
               </div>
             </div>
           </div>
@@ -931,11 +937,11 @@ export default function CertificateModal({
     const cardAspect = format === "poster" ? "4/5" : isWide ? "16/9" : "1/1";
     const condFont = "'Barlow Condensed', 'Inter', sans-serif";
     const eventTitle = tournament.name || "Event Name";
-    const logoBoxSize = isWide ? 38 : format === "square" ? 48 : 58;
+    const logoBoxSize = isWide ? 42 : format === "square" ? 64 : 80;
     const awardFs =
       awardTitle.length > 13
-        ? isWide ? "12px" : "15px"
-        : isWide ? "15px" : "19px";
+        ? isWide ? "14px" : "19px"
+        : isWide ? "18px" : "24px";
 
     return (
       <div
@@ -976,7 +982,7 @@ export default function CertificateModal({
             <div style={{ fontFamily: condFont, fontSize: isWide ? "11.5px" : "13.5px", fontWeight: 800, color: "#fde047", lineHeight: 0.96, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {eventTitle}
             </div>
-            <div style={{ fontFamily: condFont, fontSize: isWide ? "14px" : "18px", fontWeight: 900, color: "#ffffff", letterSpacing: "0.03em", lineHeight: 0.9, textShadow: t.titleShadow }}>
+            <div style={{ fontFamily: condFont, fontSize: isWide ? "15px" : "19px", fontWeight: 900, color: "#ffffff", letterSpacing: "0.03em", lineHeight: 0.9, textShadow: t.titleShadow }}>
               CERTIFICATE
             </div>
           </div>
@@ -996,17 +1002,19 @@ export default function CertificateModal({
 
             <div
               style={{
+                position: "relative",
                 flex: 1,
                 minHeight: 0,
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
-                justifyContent: "space-between",
+                justifyContent: "center",
+                gap: isWide ? "3px" : "6px",
                 background: t.tableBg,
                 border: `1.5px solid ${t.tableBorder}`,
                 boxShadow: "0 0 0 1px rgba(0,0,0,0.6), 0 4px 16px rgba(0,0,0,0.65)",
                 borderRadius: "4px",
-                padding: isWide ? "7px 8px 5px" : "10px 8px 7px",
+                padding: isWide ? "7px 8px 12px" : "10px 8px 16px",
               }}
             >
               <span style={{ fontSize: "4.6px", fontWeight: 800, letterSpacing: "0.22em", color: "rgba(255,255,255,0.72)" }}>SCRIMS</span>
@@ -1016,7 +1024,7 @@ export default function CertificateModal({
                   style={{
                     width: `${logoBoxSize}px`,
                     height: `${logoBoxSize}px`,
-                    borderRadius: "8px",
+                    borderRadius: "10px",
                     background: "linear-gradient(180deg, #fde047 0%, #eab308 100%)",
                     border: "2px solid #ffffff",
                     boxShadow: "0 8px 18px rgba(0,0,0,0.5)",
@@ -1024,23 +1032,23 @@ export default function CertificateModal({
                     alignItems: "center",
                     justifyContent: "center",
                     overflow: "hidden",
-                    padding: "4px",
+                    padding: "5px",
                   }}
                 >
-                  <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="15px" sizePx={logoBoxSize - 10} />
+                  <TeamLogoImg logo={logoMap.get(selectedRow.teamId)} fontSize="19px" sizePx={logoBoxSize - 12} />
                 </div>
               ) : (
-                <div style={{ background: "#facc15", color: "#111111", borderRadius: "4px", padding: "3px 12px", fontFamily: condFont, fontSize: "15px", fontWeight: 900 }}>
+                <div style={{ background: "#facc15", color: "#111111", borderRadius: "4px", padding: "4px 14px", fontFamily: condFont, fontSize: "17px", fontWeight: 900 }}>
                   #{String(selectedRank).padStart(2, "0")}
                 </div>
               )}
 
               {/* White torn-paper award banner */}
               <div style={{ width: "100%", background: "#ffffff", borderRadius: "3px", padding: "4px 6px", textAlign: "center", boxShadow: "0 2px 8px rgba(0,0,0,0.4)" }}>
-                <div style={{ fontSize: isWide ? "6.8px" : "7.8px", fontWeight: 800, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <div style={{ fontSize: isWide ? "7.2px" : "8.6px", fontWeight: 800, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {displayTeamName}
                 </div>
-                <div style={{ fontFamily: condFont, fontSize: awardFs, fontWeight: 900, color: "#991b1b", letterSpacing: "0.04em", lineHeight: 0.94 }}>
+                <div style={{ fontFamily: condFont, fontSize: awardFs, fontWeight: 900, color: "#991b1b", letterSpacing: "0.04em", lineHeight: 0.9 }}>
                   {awardTitle}
                 </div>
               </div>
@@ -1058,26 +1066,26 @@ export default function CertificateModal({
                       color: stat.highlight ? "#ffffff" : "#111827",
                       borderRadius: "3px",
                       padding: "2px 8px",
-                      minWidth: "28px",
+                      minWidth: "30px",
                       textAlign: "center",
                     }}
                   >
                     <div style={{ fontSize: "4px", fontWeight: 800, opacity: 0.8 }}>{stat.label}</div>
-                    <div style={{ fontFamily: condFont, fontSize: stat.highlight ? "11px" : "9.5px", fontWeight: 900, lineHeight: 1 }}>
+                    <div style={{ fontFamily: condFont, fontSize: stat.highlight ? "13px" : "10.5px", fontWeight: 900, lineHeight: 0.95 }}>
                       {String(stat.val).padStart(2, "0")}
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div style={{ width: "100%", display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingTop: "3px", borderTop: "1px solid rgba(255,255,255,0.14)" }}>
+              <div style={{ position: "absolute", left: "8px", right: "8px", bottom: "4px", display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingTop: "2px", borderTop: "1px solid rgba(255,255,255,0.14)" }}>
                 <div>
-                  <div style={{ fontSize: "3.5px", fontWeight: 700, color: "rgba(255,255,255,0.6)" }}>DATE</div>
-                  <div style={{ fontFamily: condFont, fontSize: "6px", fontWeight: 800, color: "#fde047" }}>{displayDate}</div>
+                  <div style={{ fontSize: "3.4px", fontWeight: 700, color: "rgba(255,255,255,0.6)" }}>DATE</div>
+                  <div style={{ fontFamily: condFont, fontSize: "5.8px", fontWeight: 800, color: "#fde047" }}>{displayDate}</div>
                 </div>
                 <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: "4.6px", fontWeight: 700, fontStyle: "italic", color: "#ffffff" }}>{displaySig}</div>
-                  <div style={{ fontSize: "3.4px", fontWeight: 700, color: "rgba(255,255,255,0.6)", letterSpacing: "0.08em" }}>SIGNATURE</div>
+                  <div style={{ fontSize: "4.5px", fontWeight: 700, fontStyle: "italic", color: "#ffffff" }}>{displaySig}</div>
+                  <div style={{ fontSize: "3.3px", fontWeight: 700, color: "rgba(255,255,255,0.6)", letterSpacing: "0.08em" }}>SIGNATURE</div>
                 </div>
               </div>
             </div>
